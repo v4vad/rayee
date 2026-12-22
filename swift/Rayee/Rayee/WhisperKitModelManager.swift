@@ -152,7 +152,7 @@ class WhisperKitModelManager: ObservableObject {
                         let fraction = progress.fractionCompleted
                         if let current = self.models.first(where: { $0.id == name }),
                            case .downloading(let old) = current.status,
-                           !MLXTransformManager.progressChanged(from: old, to: fraction) {
+                           !Self.progressChanged(from: old, to: fraction) {
                             return
                         }
                         self.updateStatus(name, .downloading(fractionCompleted: fraction))
@@ -164,6 +164,14 @@ class WhisperKitModelManager: ObservableObject {
             }
             downloadTasks.removeValue(forKey: name)
         }
+    }
+
+    /// Whether a new download fraction is worth publishing: the first value, a new whole-number
+    /// percent, or reaching 100%.
+    nonisolated static func progressChanged(from old: Double?, to new: Double) -> Bool {
+        guard let old else { return true }
+        if new >= 1 { return old < 1 }
+        return Int((new * 100).rounded(.down)) != Int((old * 100).rounded(.down))
     }
 
     // MARK: - Selection

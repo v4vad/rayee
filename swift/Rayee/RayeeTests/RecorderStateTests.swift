@@ -6,7 +6,7 @@ final class RecorderStateTests: XCTestCase {
     // MARK: - Heights
 
     func testCompactStatesShareOneHeight() {
-        for phase: RecorderPhase in [.listening, .transcribing, .cleaningUp, .pasted] {
+        for phase: RecorderPhase in [.listening, .transcribing, .pasted] {
             XCTAssertEqual(RecorderLayout.bodyHeight(for: phase), 44, "\(phase)")
         }
         XCTAssertEqual(RecorderLayout.bodyHeight(for: .hidden), 0)
@@ -46,7 +46,6 @@ final class RecorderStateTests: XCTestCase {
         XCTAssertEqual(RecorderPhase.result(text: "x").autoDismissDelay, 20)
         XCTAssertEqual(RecorderPhase.error(message: "x", action: nil).autoDismissDelay, 8)
         XCTAssertNil(RecorderPhase.listening.autoDismissDelay)
-        XCTAssertNil(RecorderPhase.cleaningUp.autoDismissDelay)
     }
 
     func testHoverPausesOnlyStatesWithSomethingToRead() {
@@ -57,7 +56,7 @@ final class RecorderStateTests: XCTestCase {
 
     func testOnlyTheResultTakesKeyboardFocus() {
         XCTAssertTrue(RecorderPhase.result(text: "x").takesKeyboardFocus)
-        for phase: RecorderPhase in [.hidden, .listening, .transcribing, .cleaningUp, .pasted,
+        for phase: RecorderPhase in [.hidden, .listening, .transcribing, .pasted,
                                      .error(message: "x", action: nil)] {
             XCTAssertFalse(phase.takesKeyboardFocus, "\(phase)")
         }
@@ -67,7 +66,6 @@ final class RecorderStateTests: XCTestCase {
 
     func testEscape() {
         XCTAssertEqual(RecorderRules.escape(in: .listening), .cancelRecording)
-        XCTAssertEqual(RecorderRules.escape(in: .cleaningUp), .skipCleanup)
         XCTAssertEqual(RecorderRules.escape(in: .result(text: "x")), .dismiss)
         XCTAssertEqual(RecorderRules.escape(in: .error(message: "x", action: nil)), .dismiss)
         // Esc right after a paste belongs to the user's app
@@ -78,40 +76,17 @@ final class RecorderStateTests: XCTestCase {
 
     func testClick() {
         XCTAssertEqual(RecorderRules.click(in: .listening), .stopRecording)
-        XCTAssertEqual(RecorderRules.click(in: .cleaningUp), .skipCleanup)
         XCTAssertEqual(RecorderRules.click(in: .result(text: "x")), RecorderCommand.none)
         XCTAssertEqual(RecorderRules.click(in: .pasted), RecorderCommand.none)
     }
 
-    // MARK: - After transcription and clean-up
+    // MARK: - After transcription
 
     func testAfterTranscription() {
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "", didPaste: false, smartDictationWillRun: false), .hidden)
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: false, smartDictationWillRun: true), .cleaningUp)
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: true, smartDictationWillRun: false), .pasted)
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: false, smartDictationWillRun: false),
+        XCTAssertEqual(RecorderRules.afterTranscription(text: "", didPaste: false), .hidden)
+        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: true), .pasted)
+        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: false),
                        .result(text: "hi"))
-    }
-
-    func testFinishedCleanupPastesTheCleanedText() {
-        let outcome = RecorderRules.afterCleanup(raw: "um hi", cleaned: "Hi.", canPaste: true)
-        XCTAssertEqual(outcome.phase, .pasted)
-        XCTAssertEqual(outcome.pasteText, "Hi.")
-    }
-
-    func testSkippedCleanupDeliversRawTextOnce() {
-        // Review focus 4: a skip (or failure) gives the raw text, once.
-        let outcome = RecorderRules.afterCleanup(raw: "um hi", cleaned: nil, canPaste: true)
-        XCTAssertEqual(outcome.phase, .pasted)
-        XCTAssertEqual(outcome.pasteText, "um hi")
-    }
-
-    func testCleanupWithNowhereToPasteShowsTheText() {
-        XCTAssertEqual(RecorderRules.afterCleanup(raw: "um hi", cleaned: "Hi.", canPaste: false).phase,
-                       .result(text: "Hi."))
-        XCTAssertNil(RecorderRules.afterCleanup(raw: "um hi", cleaned: "Hi.", canPaste: false).pasteText)
-        XCTAssertEqual(RecorderRules.afterCleanup(raw: "um hi", cleaned: nil, canPaste: false).phase,
-                       .result(text: "um hi"))
     }
 
     // MARK: - Paste decision

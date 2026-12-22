@@ -4,10 +4,13 @@
 
 Show the live words at the text cursor, in the app you're typing into, instead of only in the notch. The likely route is a macOS input method's temporary "marked text". Brainstorm first, then a quick spike in the apps the user dictates into most, before any real build.
 
+## Next update (not released yet)
+
+- **Smart Dictation (the AI clean-up) removed**, so the app is much smaller. Simple fixed rules now add the first capital and final full stop, and drop tags like `[BLANK_AUDIO]`. Why: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## Known issues
 
 - **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
-- **A skipped clean-up that is stuck on a model download can't stop early.** Later clean-ups wait behind it until the download finishes.
 - **"Pasted" can flash briefly** at the start of a new recording.
 - **Preview language only downloads after Settings → Recording is opened.** On a Mac whose system language isn't English, there's no live preview until then.
 

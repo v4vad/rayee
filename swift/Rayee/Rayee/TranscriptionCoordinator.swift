@@ -48,15 +48,6 @@ enum UserFacingError {
     }
 }
 
-/// Whether Smart Dictation will clean up a transcription automatically.
-/// TranscriptionCoordinator (to hold the history save) and AppState (to start the clean-up)
-/// both use it, so the two can never disagree.
-enum SmartDictationPolicy {
-    static func willRun(smartDictationEnabled: Bool, text: String) -> Bool {
-        smartDictationEnabled && !text.isEmpty
-    }
-}
-
 /// Coordinates the recording → transcription → paste flow
 class TranscriptionCoordinator: ObservableObject {
     /// Current phase of the transcription process
@@ -77,10 +68,6 @@ class TranscriptionCoordinator: ObservableObject {
 
     /// Whether to auto-paste after current transcription
     private var pendingAutoPaste = false
-
-    /// The place in the paste line held for the transcription that just finished, when Smart Dictation
-    /// will paste its cleaned text later (nil when nothing is waiting to be pasted)
-    private(set) var pendingSmartDictationSlot: DeliveryLine.Slot?
 
     /// Everything Rayee pastes goes through this line, so dictations land in the order they were spoken
     let deliveryLine: DeliveryLine
@@ -123,7 +110,6 @@ class TranscriptionCoordinator: ObservableObject {
         }
 
         pendingAutoPaste = autoPaste
-        pendingSmartDictationSlot = nil
         startRecording()
     }
 
@@ -166,12 +152,6 @@ class TranscriptionCoordinator: ObservableObject {
     private func beginRecordingSession() {
         isRecording = true
         audioFeedback.playStartSound()
-
-        // Smart Dictation needs the text model as soon as the transcript is ready.
-        // Load it while the user is still speaking so they don't wait for it afterwards.
-        if settings.smartDictationEnabled {
-            Task { await MLXTransformManager.shared.loadModelIfNeeded() }
-        }
 
         // Create recorder with user's settings
         audioRecorder = AudioRecorder(
@@ -268,7 +248,7 @@ class TranscriptionCoordinator: ObservableObject {
                     audioBuffer: result.audioData,
                     vocabulary: vocabulary
                 )
-                self.handleTranscriptionSuccess(text)
+                self.handleTranscriptionSuccess(TranscriptTidy.tidy(text))
             } catch {
                 self.handleTranscriptionError(error)
             }
@@ -281,14 +261,7 @@ class TranscriptionCoordinator: ObservableObject {
         AppLogger.log("Transcription succeeded: \(text.count) characters", category: "transcription")
         audioFeedback.playStopSound()
 
-        let smartDictationWillRun = SmartDictationPolicy.willRun(
-            smartDictationEnabled: settings.smartDictationEnabled,
-            text: text
-        )
-
-        // Save to history now, unless Smart Dictation is about to clean the text up.
-        // In that case AppState saves the final text when the clean-up ends.
-        if !text.isEmpty && !smartDictationWillRun {
+        if !text.isEmpty {
             historyManager.saveTranscription(
                 text: text,
                 model: settings.selectedWhisperKitModel
@@ -296,25 +269,13 @@ class TranscriptionCoordinator: ObservableObject {
         }
 
         // Determine if we should and can paste
-        var didPaste = false
-        pendingSmartDictationSlot = nil
-        let canPaste = RecorderRules.canPaste(
+        let didPaste = RecorderRules.canPaste(
             requested: pendingAutoPaste,
             enabled: settings.autoPasteEnabled,
             text: text,
             hasTarget: PasteTargetDetector.hasValidPasteTarget(),
             hasAccessibility: pasteManager.hasAccessibilityPermission())
-        if canPaste {
-            // Take a place in the paste line now, so this text can't land before an earlier dictation's
-            let slot = deliveryLine.reserve()
-            if smartDictationWillRun {
-                // Defer paste — smart dictation fills the place with the cleaned text
-                pendingSmartDictationSlot = slot
-            } else {
-                deliveryLine.fill(slot, text)
-                didPaste = true
-            }
-        }
+        if didPaste { deliveryLine.add(text) }
 
         onTranscriptionComplete?(.success(text: text, didPaste: didPaste))
     }

@@ -11,7 +11,7 @@ import Foundation
 import Sparkle
 
 /// When a downloaded update may be installed. Installing relaunches Rayee, so it waits until
-/// nothing is being recorded, transcribed or cleaned up, and the user has been quiet for a bit.
+/// nothing is being recorded or transcribed, and the user has been quiet for a bit.
 enum UpdateInstallPolicy {
     /// How long Rayee must have been idle before it restarts to update
     static let quietPeriod: TimeInterval = 120

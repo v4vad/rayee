@@ -98,4 +98,12 @@ final class WhisperModelCatalogTests: XCTestCase {
             WhisperModelCatalog.featured(recommended: "big_turbo", selected: "openai_whisper-tiny", available: available),
             ["big_turbo", "openai_whisper-small", "openai_whisper-base", "openai_whisper-tiny"])
     }
+
+    func testDownloadProgressIsPublishedOncePerPercent() {
+        XCTAssertTrue(WhisperKitModelManager.progressChanged(from: nil, to: 0.001))
+        XCTAssertFalse(WhisperKitModelManager.progressChanged(from: 0.451, to: 0.459))
+        XCTAssertTrue(WhisperKitModelManager.progressChanged(from: 0.459, to: 0.46))
+        XCTAssertTrue(WhisperKitModelManager.progressChanged(from: 0.995, to: 1.0))
+        XCTAssertFalse(WhisperKitModelManager.progressChanged(from: 1.0, to: 1.0))
+    }
 }

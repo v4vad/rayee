@@ -8,12 +8,11 @@ Local voice-to-text transcription app for macOS. Pure native Swift — everythin
 - `swift/Rayee/Rayee/CLAUDE.md` — which source file does what
 - `ROADMAP.md` — next update, next feature, known issues, what shipped
 - `docs/manual-checks.md` — hands-on checks to walk through with a release build
-- `docs/eval/` — text model eval results (written by the eval tests)
 - The repo is **public**: no personal paths, keys or private notes in committed files. Finished plans get deleted after shipping; git history keeps them.
 
 ## Development Setup
 
-WhisperKit and the MLX model download on first use.
+The speech model downloads on first use.
 
 ## Build & Release
 
@@ -33,9 +32,3 @@ WhisperKit and the MLX model download on first use.
 - With `-quiet` there's no `** TEST SUCCEEDED **` line: exit code 0 and no `' failed` test lines is the pass signal. The line `error: the following command failed with exit code 0 but produced no further output` is harmless
 - `.claude/` is git-ignored, so edits to `.claude/skills/*/SKILL.md` live only on this Mac
 - If tests hang at launch ("test runner hung"), look for piled-up `xcodebuild -runFirstLaunch` processes; a Mac restart cleared it
-
-## Text model eval
-
-- Change prompts or text models only with eval evidence: `TEST_RUNNER_RAYEE_EVAL=1` (Settings models) or `TEST_RUNNER_RAYEE_EVAL_CANDIDATES=1` (candidates) on `xcodebuild test ... -only-testing:RayeeTests/ModelEvalTests`. Results go to `docs/eval/model-eval-results.md` and `docs/eval/model-eval-candidates.md`; each run overwrites its file, so back it up first.
-- Any model that obeys dictated instructions (eval sample 8) is disqualified, whatever its score.
-- Apple's on-device model needs Apple Intelligence turned on; otherwise it reports `modelNotReady`.

@@ -5,13 +5,13 @@ macOS menu bar app built with SwiftUI. No server. How a dictation flows and the 
 ## Where things live
 
 **Dictation flow**
-- `TranscriptionCoordinator` runs one dictation: record → transcribe → clean up → deliver
-- `AppState` is the shared state all views read; `DictationDelivery` keeps dictations in order (pure logic)
+- `TranscriptionCoordinator` runs one dictation: record → transcribe → tidy → deliver
+- `AppState` is the shared state all views read; `DictationDelivery` pastes them one at a time, in order (pure)
 - `HotkeyManager` (global hotkey, CGEvent tap), `HotkeyPickerView` (choosing it)
 - `AudioRecorder` (mic, speech detection, silence auto-stop), `AudioLevelMonitor` (waveform levels), `AudioFeedback` (start/stop sounds)
 - `WhisperKitManager` (speech to text), `WhisperKitModelManager` (speech model catalog, downloads, recommended model)
 - `LiveTranscriber` (Apple recognizer preview), `LiveTranscript` (draft vs settled words), `LivePreviewLanguages` (language list and downloads)
-- `MLXTransformManager` (Smart Dictation prompt, Qwen models, model choice), `AppleTransformEngine` (Apple Intelligence), `TransformationState`
+- `TranscriptTidy` (fixed rules applied to the text before pasting; pure)
 - `PasteTargetDetector` (is there a text field?), `PasteManager` (paste and clipboard restore)
 - `HistoryManager` (SQLite), `TranscriptionRecord`
 
@@ -20,7 +20,7 @@ macOS menu bar app built with SwiftUI. No server. How a dictation flows and the 
 - `NotchGeometry` (position and size; pure), `NotchShape` (the outline and its smoothed corners)
 
 **Settings, menu, setup**
-- `SettingsView` (sidebar) with `GeneralSettingsTab`, `RecordingSettingsTab`, `SmartDictationSettingsTab`, `ModelsSettingsTab` + `ModelRow` (Speech Model), `VocabularySettingsTab` (Dictionary), `HistoryView`, `AboutSettingsTab`
+- `SettingsView` (sidebar) with `GeneralSettingsTab`, `RecordingSettingsTab`, `ModelsSettingsTab` + `ModelRow` (Speech Model), `VocabularySettingsTab` (Dictionary), `HistoryView`, `AboutSettingsTab`
 - `SettingsManager` (all settings, UserDefaults), `Config` (fixed numbers: timeouts, sizes, limits)
 - `SimpleMenuView` (menu-bar menu), `SystemStatus` (what's blocking Rayee and where to fix it), `OnboardingView` (5-step setup)
 - `RayeeApp` (entry point), `UpdateManager` (Sparkle, install when idle), `AppLogger` (Xcode console only)

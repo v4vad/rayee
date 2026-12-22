@@ -37,14 +37,21 @@ class HistoryManager: ObservableObject {
     private var generation = 0
     @Published var totalCount: Int = 0
 
-    private init() {
-        // Set up the database path: ~/.rayee/history.db
-        let homeDir = FileManager.default.homeDirectoryForCurrentUser
-        let rayeeDir = homeDir.appendingPathComponent(".rayee")
-        self.dbPath = rayeeDir.appendingPathComponent("history.db")
+    /// ~/.rayee/history.db, or a throwaway file in unit tests so they never open the user's history
+    private static var defaultPath: URL {
+        if Config.isRunningTests {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("rayee-tests-\(UUID().uuidString)/history.db")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rayee/history.db")
+    }
 
-        // Create the .rayee directory if it doesn't exist
-        try? FileManager.default.createDirectory(at: rayeeDir, withIntermediateDirectories: true)
+    init(dbPath: URL = HistoryManager.defaultPath) {
+        self.dbPath = dbPath
+
+        // Create the folder if it doesn't exist
+        try? FileManager.default.createDirectory(
+            at: dbPath.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         // Open database connection, create table, and run migrations
         openDatabase()
@@ -64,20 +71,14 @@ class HistoryManager: ObservableObject {
 
     /// Save a new transcription to history
     /// - Parameters:
-    ///   - text: The transcribed text (final version, possibly transformed)
+    ///   - text: The transcribed text
     ///   - model: The AI model that was used (e.g., "small", "medium")
-    ///   - originalText: The original text before transformation (nil if not transformed)
-    ///   - transformations: Comma-separated list of transformations applied (nil if none)
-    func saveTranscription(text: String, model: String,
-                           originalText: String? = nil, transformations: String? = nil) {
-        let record = TranscriptionRecord(
-            text: text, modelUsed: model,
-            originalText: originalText, transformationsApplied: transformations
-        )
+    func saveTranscription(text: String, model: String) {
+        let record = TranscriptionRecord(text: text, modelUsed: model)
 
         let insertSQL = """
-            INSERT INTO transcriptions (id, text, timestamp, model, original_text, transformations_applied)
-            VALUES (?, ?, ?, ?, ?, ?);
+            INSERT INTO transcriptions (id, text, timestamp, model)
+            VALUES (?, ?, ?, ?);
             """
 
         var statement: OpaquePointer?
@@ -87,18 +88,6 @@ class HistoryManager: ObservableObject {
             sqlite3_bind_text(statement, 2, record.text, -1, SQLITE_TRANSIENT)
             sqlite3_bind_double(statement, 3, record.timestamp.timeIntervalSince1970)
             sqlite3_bind_text(statement, 4, record.modelUsed, -1, SQLITE_TRANSIENT)
-
-            if let original = originalText {
-                sqlite3_bind_text(statement, 5, original, -1, SQLITE_TRANSIENT)
-            } else {
-                sqlite3_bind_null(statement, 5)
-            }
-
-            if let transforms = transformations {
-                sqlite3_bind_text(statement, 6, transforms, -1, SQLITE_TRANSIENT)
-            } else {
-                sqlite3_bind_null(statement, 6)
-            }
 
             if sqlite3_step(statement) == SQLITE_DONE {
                 DispatchQueue.main.async {
@@ -223,7 +212,8 @@ class HistoryManager: ObservableObject {
         sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_transcriptions_timestamp ON transcriptions(timestamp);", nil, nil, nil)
     }
 
-    /// Add original_text and transformations_applied columns if they don't exist
+    /// Columns for dictations cleaned up by Smart Dictation (removed after v0.10.4).
+    /// Nothing writes them now; History still shows the originals of old dictations.
     private func migrateAddTransformColumns() {
         // SQLite ALTER TABLE ADD COLUMN is safe to run even if column exists would fail,
         // so we attempt and ignore errors (column already exists)
