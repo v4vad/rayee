@@ -69,17 +69,17 @@ class AppState: ObservableObject {
     /// Error message if something goes wrong
     @Published var errorMessage: String?
 
-    /// Whether the chosen speech model is loaded and ready
+    /// Whether the chosen speech model is loaded, or let go only because Rayee wasn't used for a while
     @Published var isSpeechModelReady: Bool = false
 
     /// Whether the chosen speech model is being downloaded or loaded
     @Published var isSpeechModelLoading: Bool = false
 
     /// The speech model in use
-    @Published private var speechModel = SpeechModelChoice(id: SettingsManager.shared.selectedWhisperKitModel)
+    @Published private var speechModel = SpeechModelChoice(id: SettingsManager.shared.selectedSpeechModel)
 
-    /// The user picked Apple while its language was still missing; it becomes the model in use once downloaded
-    private var waitingForApple = false
+    /// A model the user picked before it was on this Mac. It becomes the model in use once downloaded
+    private var waitingFor: SpeechModelChoice?
 
     /// The user pressed Try Again; if that fails too, the recorder says so
     private var isTryingAgain = false
@@ -133,20 +133,20 @@ class AppState: ObservableObject {
     }
 
     /// Get the chosen speech model ready: at startup, after a new choice, or to try again.
-    /// With Apple's chosen, no Whisper model is loaded or downloaded.
+    /// With Apple's chosen, no other model is loaded or downloaded.
     func loadSpeechModel() {
-        let choice = SpeechModelChoice(id: SettingsManager.shared.selectedWhisperKitModel)
+        let choice = SpeechModelChoice(id: SettingsManager.shared.selectedSpeechModel)
         speechModel = choice
         Task { @MainActor in
             let language = SettingsManager.shared.livePreviewLanguage
             switch choice {
             case .apple:
-                WhisperKitManager.shared.unload()
+                SpeechModelManager.shared.unload()
                 LivePreviewLanguages.shared.choose(language)
-            case .whisper(let name):
-                // Apple's recognizer fills in while Whisper loads. This only looks; it never downloads.
+            case .downloaded(let name):
+                // Apple's recognizer fills in while the model loads. This only looks; it never downloads.
                 Task { await LivePreviewLanguages.shared.check(language) }
-                await WhisperKitManager.shared.loadModel(name)
+                await SpeechModelManager.shared.loadModel(name)
             }
         }
     }
@@ -154,7 +154,7 @@ class AppState: ObservableObject {
     /// The recorder's Try Again: load the speech model afresh, and get Apple's files if they're missing.
     @MainActor
     private func tryAgain() {
-        if WhisperKitManager.shared.isLoaded { WhisperKitManager.shared.unload() }
+        if SpeechModelManager.shared.phase == .loaded { SpeechModelManager.shared.unload() }
         LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
         loadSpeechModel()
         isTryingAgain = true   // Last, so the state before the new attempt isn't taken for its result
@@ -163,9 +163,22 @@ class AppState: ObservableObject {
     /// Switch to another speech model that's already on this Mac
     @MainActor
     func useSpeechModel(_ id: String) {
-        waitingForApple = false
-        WhisperKitModelManager.shared.selectModel(id)
+        waitingFor = nil
+        SpeechModelStore.shared.selectModel(id)
         loadSpeechModel()
+    }
+
+    /// Switch to a speech model that has to be downloaded first. The current one stays in use until then,
+    /// and for good if the download fails.
+    @MainActor
+    func downloadAndUseSpeechModel(_ id: String) {
+        waitingFor = .downloaded(id)
+        Task { @MainActor in
+            let isHere = (try? await SpeechModelStore.shared.download(id, repairing: false)) != nil
+            guard waitingFor == .downloaded(id) else { return }
+            waitingFor = nil
+            if isHere { useSpeechModel(id) }
+        }
     }
 
     /// Switch to Apple's recognizer. If its language is missing, it's downloaded first and
@@ -175,7 +188,7 @@ class AppState: ObservableObject {
         if LivePreviewLanguages.shared.state == .ready {
             useSpeechModel(SpeechModelChoice.appleID)
         } else {
-            waitingForApple = true
+            waitingFor = .apple
             LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
         }
     }
@@ -209,7 +222,7 @@ class AppState: ObservableObject {
         guard result != .stillWorking else { return }
         isTryingAgain = false
         if result == .failed && !isBusy {
-            let error: SpeechUnavailableError = speechModel == .apple ? .apple : .whisperAndApple
+            let error: SpeechUnavailableError = speechModel == .apple ? .apple : .modelAndApple
             handleTranscriptionResult(.error(
                 message: UserFacingError.message(for: error), action: UserFacingError.action(for: error)))
         }
@@ -217,7 +230,7 @@ class AppState: ObservableObject {
 
     private func appleSpeechBecameReady() {
         guard !Config.isRunningTests else { return }
-        if waitingForApple {
+        if waitingFor == .apple {
             MainActor.assumeIsolated { useSpeechModel(SpeechModelChoice.appleID) }
         }
         if speechModel == .apple {
@@ -233,10 +246,9 @@ class AppState: ObservableObject {
         // subscribed to on the main actor. We schedule this after init completes.
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            let whisper = WhisperKitManager.shared
             let languages = LivePreviewLanguages.shared
-            Publishers.CombineLatest4(whisper.$isLoaded, whisper.$isLoading, languages.$state, self.$speechModel)
-                .map { (SpeechModelReadiness(choice: $3, whisperLoaded: $0, whisperLoading: $1, apple: $2), $2) }
+            Publishers.CombineLatest3(SpeechModelManager.shared.$phase, languages.$state, self.$speechModel)
+                .map { (SpeechModelReadiness(choice: $2, model: $0, apple: $1), $1) }
                 .removeDuplicates(by: ==)
                 .sink { [weak self] in self?.speechModelChanged($0, apple: $1) }
                 .store(in: &self.cancellables)
@@ -247,7 +259,7 @@ class AppState: ObservableObject {
                 .sink { [weak self] state in
                     switch state {
                     case .ready: self?.appleSpeechBecameReady()
-                    case .failed, .unsupported: self?.waitingForApple = false
+                    case .failed, .unsupported: if self?.waitingFor == .apple { self?.waitingFor = nil }
                     case .checking, .needsDownload, .downloading: break
                     }
                 }
@@ -275,6 +287,23 @@ class AppState: ObservableObject {
                 guard let self = self, isTranscribing else { return }
                 self.status = .transcribing
                 self.recorder.show(.transcribing)
+            }
+            .store(in: &cancellables)
+
+        // The speech model comes back into memory when a recording starts, and leaves some time after the last one
+        transcriptionCoordinator.$isRecording
+            .combineLatest(transcriptionCoordinator.$isTranscribing) { $0 || $1 }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { isDictating in
+                MainActor.assumeIsolated {
+                    if isDictating {
+                        SpeechModelManager.shared.dictationStarted()
+                    } else {
+                        SpeechModelManager.shared.dictationEnded()
+                    }
+                }
             }
             .store(in: &cancellables)
 

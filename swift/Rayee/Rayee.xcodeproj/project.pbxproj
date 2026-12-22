@@ -24,16 +24,18 @@
 		A10001C0001 /* PasteTargetDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10001C0000 /* PasteTargetDetector.swift */; };
 		A10001D0001 /* AppLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10001D0000 /* AppLogger.swift */; };
 		A10001E0001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10001E0000 /* Assets.xcassets */; };
+		A1000620001 /* FluidAudio-Licenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = A1000620000 /* FluidAudio-Licenses.txt */; };
 		A1000FE0001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1000FE0000 /* AppIcon.icon */; };
 		A10002F0001 /* GeneralSettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10002F0000 /* GeneralSettingsTab.swift */; };
 		A1000330001 /* ModelsSettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000330000 /* ModelsSettingsTab.swift */; };
 		A1000370001 /* ModelRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000370000 /* ModelRow.swift */; };
 		A1000400001 /* HotkeyPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000400000 /* HotkeyPickerView.swift */; };
-		A1000450001 /* WhisperKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000450000 /* WhisperKitManager.swift */; };
-		A1000460001 /* WhisperKitModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000460000 /* WhisperKitModelManager.swift */; };
+		A1000450001 /* SpeechModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000450000 /* SpeechModelManager.swift */; };
+		A1000460001 /* SpeechModelStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000460000 /* SpeechModelStore.swift */; };
 		A1000510001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A1000510000 /* Sparkle */; };
 		A1000520001 /* UpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000520000 /* UpdateManager.swift */; };
 		AD16A4EA2FA77CA500901CBD /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = AD16A4E92FA77CA500901CBD /* WhisperKit */; };
+		A1000610001 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = A1000610000 /* FluidAudio */; };
 		DA3BE0040FBB7F8E703AA814 /* SimpleMenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96FCEC7D02000F9F4E90621 /* SimpleMenuView.swift */; };
 		A1000530001 /* VocabularySettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000530000 /* VocabularySettingsTab.swift */; };
 		A1000540001 /* NotchGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000540000 /* NotchGeometry.swift */; };
@@ -54,6 +56,9 @@
 		A10000C0001 /* SpeechModelChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000C0000 /* SpeechModelChoice.swift */; };
 		A10000D0001 /* MicrophoneStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000D0000 /* MicrophoneStart.swift */; };
 		A10000E0001 /* MicrophoneStandby.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000E0000 /* MicrophoneStandby.swift */; };
+		A10000F0001 /* SpeechModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000F0000 /* SpeechModelCatalog.swift */; };
+		A1000110001 /* FluidAudioSpeechModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000110000 /* FluidAudioSpeechModel.swift */; };
+		A1000140001 /* WhisperSpeechModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000140000 /* WhisperSpeechModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -87,13 +92,14 @@
 		A10001C0000 /* PasteTargetDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteTargetDetector.swift; sourceTree = "<group>"; };
 		A10001D0000 /* AppLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLogger.swift; sourceTree = "<group>"; };
 		A10001E0000 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1000620000 /* FluidAudio-Licenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "FluidAudio-Licenses.txt"; sourceTree = "<group>"; };
 		A1000FE0000 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A10002F0000 /* GeneralSettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsTab.swift; sourceTree = "<group>"; };
 		A1000330000 /* ModelsSettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsSettingsTab.swift; sourceTree = "<group>"; };
 		A1000370000 /* ModelRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelRow.swift; sourceTree = "<group>"; };
 		A1000400000 /* HotkeyPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyPickerView.swift; sourceTree = "<group>"; };
-		A1000450000 /* WhisperKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperKitManager.swift; sourceTree = "<group>"; };
-		A1000460000 /* WhisperKitModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperKitModelManager.swift; sourceTree = "<group>"; };
+		A1000450000 /* SpeechModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelManager.swift; sourceTree = "<group>"; };
+		A1000460000 /* SpeechModelStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelStore.swift; sourceTree = "<group>"; };
 		A1000520000 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManager.swift; sourceTree = "<group>"; };
 		AD16A4DF2FA769C800901CBD /* RayeeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RayeeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D96FCEC7D02000F9F4E90621 /* SimpleMenuView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimpleMenuView.swift; sourceTree = "<group>"; };
@@ -116,6 +122,9 @@
 		A10000C0000 /* SpeechModelChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelChoice.swift; sourceTree = "<group>"; };
 		A10000D0000 /* MicrophoneStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneStart.swift; sourceTree = "<group>"; };
 		A10000E0000 /* MicrophoneStandby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneStandby.swift; sourceTree = "<group>"; };
+		A10000F0000 /* SpeechModelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelCatalog.swift; sourceTree = "<group>"; };
+		A1000110000 /* FluidAudioSpeechModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluidAudioSpeechModel.swift; sourceTree = "<group>"; };
+		A1000140000 /* WhisperSpeechModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperSpeechModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -128,6 +137,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AD16A4EA2FA77CA500901CBD /* WhisperKit in Frameworks */,
+				A1000610001 /* FluidAudio in Frameworks */,
 				A1000510001 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -174,12 +184,15 @@
 				A10001D0000 /* AppLogger.swift */,
 				A10002F0000 /* GeneralSettingsTab.swift */,
 				A1000330000 /* ModelsSettingsTab.swift */,
-				A1000450000 /* WhisperKitManager.swift */,
-				A1000460000 /* WhisperKitModelManager.swift */,
+				A1000450000 /* SpeechModelManager.swift */,
+				A1000460000 /* SpeechModelStore.swift */,
 				A1000370000 /* ModelRow.swift */,
 				A1000530000 /* VocabularySettingsTab.swift */,
 				A1000400000 /* HotkeyPickerView.swift */,
 				A1000520000 /* UpdateManager.swift */,
+				A1000140000 /* WhisperSpeechModel.swift */,
+				A1000110000 /* FluidAudioSpeechModel.swift */,
+				A10000F0000 /* SpeechModelCatalog.swift */,
 				A10000E0000 /* MicrophoneStandby.swift */,
 				A10000D0000 /* MicrophoneStart.swift */,
 				A10000C0000 /* SpeechModelChoice.swift */,
@@ -199,6 +212,7 @@
 				A1000550000 /* RecorderState.swift */,
 				A1000540000 /* NotchGeometry.swift */,
 				A10001E0000 /* Assets.xcassets */,
+				A1000620000 /* FluidAudio-Licenses.txt */,
 				A1000FE0000 /* AppIcon.icon */,
 				A1000006000 /* Info.plist */,
 				A100000B000 /* Rayee.entitlements */,
@@ -241,6 +255,7 @@
 			packageProductDependencies = (
 				A1000510000 /* Sparkle */,
 				AD16A4E92FA77CA500901CBD /* WhisperKit */,
+				A1000610000 /* FluidAudio */,
 			);
 			productName = Rayee;
 			productReference = A1000000000 /* Rayee.app */;
@@ -300,6 +315,7 @@
 			packageReferences = (
 				A1000500000 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				AD16A4DA2FA7699500901CBD /* XCRemoteSwiftPackageReference "argmax-oss-swift" */,
+				A1000600000 /* XCRemoteSwiftPackageReference "FluidAudio" */,
 			);
 			productRefGroup = A1000022000 /* Products */;
 			projectDirPath = "";
@@ -317,6 +333,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10001E0001 /* Assets.xcassets in Resources */,
+				A1000620001 /* FluidAudio-Licenses.txt in Resources */,
 				A1000FE0001 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -354,12 +371,15 @@
 				A10001D0001 /* AppLogger.swift in Sources */,
 				A10002F0001 /* GeneralSettingsTab.swift in Sources */,
 				A1000330001 /* ModelsSettingsTab.swift in Sources */,
-				A1000450001 /* WhisperKitManager.swift in Sources */,
-				A1000460001 /* WhisperKitModelManager.swift in Sources */,
+				A1000450001 /* SpeechModelManager.swift in Sources */,
+				A1000460001 /* SpeechModelStore.swift in Sources */,
 				A1000370001 /* ModelRow.swift in Sources */,
 				A1000530001 /* VocabularySettingsTab.swift in Sources */,
 				A1000400001 /* HotkeyPickerView.swift in Sources */,
 				A1000520001 /* UpdateManager.swift in Sources */,
+				A1000140001 /* WhisperSpeechModel.swift in Sources */,
+				A1000110001 /* FluidAudioSpeechModel.swift in Sources */,
+				A10000F0001 /* SpeechModelCatalog.swift in Sources */,
 				A10000E0001 /* MicrophoneStandby.swift in Sources */,
 				A10000D0001 /* MicrophoneStart.swift in Sources */,
 				A10000C0001 /* SpeechModelChoice.swift in Sources */,
@@ -561,6 +581,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 19;
 				DEAD_CODE_STRIPPING = YES;
+				DEPLOYMENT_POSTPROCESSING = YES;
 				DEVELOPMENT_TEAM = VXYPQ995EU;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -578,6 +599,7 @@
 				MARKETING_VERSION = 0.10.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rayee.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRIP_STYLE = "non-global";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -676,6 +698,16 @@
 				minimumVersion = 1.2.0;
 			};
 		};
+		A1000600000 /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/FluidInference/FluidAudio";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.18.8;
+			};
+			traits = (
+			);
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -688,6 +720,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AD16A4DA2FA7699500901CBD /* XCRemoteSwiftPackageReference "argmax-oss-swift" */;
 			productName = WhisperKit;
+		};
+		A1000610000 /* FluidAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1000600000 /* XCRemoteSwiftPackageReference "FluidAudio" */;
+			productName = FluidAudio;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

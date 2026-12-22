@@ -2,31 +2,57 @@ import XCTest
 @testable import Rayee
 
 final class SpeechModelChoiceTests: XCTestCase {
-    private let whisper = SpeechModelChoice.whisper("openai_whisper-small")
+    private let whisper = SpeechModelChoice.downloaded("openai_whisper-small")
+    private let parakeet = SpeechModelChoice.downloaded("parakeet-ultra")
 
     // MARK: - The choice
 
     func testTheSavedNameDecidesTheModel() {
         XCTAssertEqual(SpeechModelChoice(id: "apple"), .apple)
         XCTAssertEqual(SpeechModelChoice(id: "openai_whisper-small"), whisper)
+        XCTAssertEqual(SpeechModelChoice(id: "parakeet-ultra"), parakeet)
     }
 
-    func testHistoryNamesAppleInPlainWords() {
+    func testHistoryNamesAppleAndParakeetInPlainWords() {
         XCTAssertEqual(SpeechModelChoice.historyName("apple"), "Apple")
+        XCTAssertEqual(SpeechModelChoice.historyName("parakeet-ultra"), "Parakeet")
         XCTAssertEqual(SpeechModelChoice.historyName("openai_whisper-small"), "openai_whisper-small")
     }
 
     // MARK: - Is it ready?
 
-    private func readiness(_ choice: SpeechModelChoice, loaded: Bool = false, loading: Bool = false,
+    private func readiness(_ choice: SpeechModelChoice, _ model: SpeechModelPhase = .none,
                            apple: AppleLanguageState = .needsDownload) -> SpeechModelReadiness {
-        SpeechModelReadiness(choice: choice, whisperLoaded: loaded, whisperLoading: loading, apple: apple)
+        SpeechModelReadiness(choice: choice, model: model, apple: apple)
     }
 
-    func testWhisperIsReadyOnlyWhenLoaded() {
-        XCTAssertEqual(readiness(whisper, loaded: true), .init(isReady: true, isLoading: false))
-        XCTAssertEqual(readiness(whisper, loading: true, apple: .ready), .init(isReady: false, isLoading: true))
-        XCTAssertEqual(readiness(whisper, apple: .ready), .init(isReady: false, isLoading: false))
+    func testADownloadedModelIsReadyOnlyWhenLoaded() {
+        XCTAssertEqual(readiness(whisper, .loaded), .init(isReady: true, isLoading: false))
+        XCTAssertEqual(readiness(whisper, .loading, apple: .ready), .init(isReady: false, isLoading: true))
+        XCTAssertEqual(readiness(whisper, .failed("x"), apple: .ready), .init(isReady: false, isLoading: false))
+        XCTAssertEqual(readiness(whisper, .none, apple: .ready), .init(isReady: false, isLoading: false))
+    }
+
+    func testAModelUnloadedForQuietShowsNeitherAnErrorNorLoading() {
+        for phase in [SpeechModelPhase.resting, .waking] {
+            XCTAssertEqual(readiness(parakeet, phase), readiness(parakeet, .loaded))
+        }
+    }
+
+    // MARK: - Leaving memory
+
+    func testAModelMayGoAfterFifteenQuietMinutes() {
+        let limit = Config.speechModelRestAfter
+        XCTAssertEqual(limit, 900)
+        let now = Date()
+        func left(_ seconds: TimeInterval) -> TimeInterval {
+            SpeechModelRest.timeLeft(lastUse: now.addingTimeInterval(-seconds), now: now, limit: limit)
+        }
+        XCTAssertEqual(left(0), 900, accuracy: 0.001)
+        XCTAssertEqual(left(899), 1, accuracy: 0.001)
+        XCTAssertEqual(left(900), 0, accuracy: 0.001)
+        XCTAssertEqual(left(8 * 3600), 0, "after a night's sleep")
+        XCTAssertEqual(left(-3600), 900, "the clock was set back")
     }
 
     func testAppleIsReadyWhenItsLanguageIsOnThisMac() {
@@ -73,12 +99,16 @@ final class SpeechModelChoiceTests: XCTestCase {
     private enum Recorded { case text(String), fails }
 
     /// Runs one dictation with made-up models. Returns the text and the models that were asked, in order.
-    private func dictate(_ choice: SpeechModelChoice, whisper: String? = nil, live: AppleSpeechResult? = nil,
+    private func dictate(_ choice: SpeechModelChoice, whisper: String? = nil, loadsAfter: TimeInterval = 0, live: AppleSpeechResult? = nil,
                          recorded: Recorded = .fails) async -> (heard: SpeechText?, asked: [String], error: SpeechUnavailableError?) {
         var asked: [String] = []
         let transcription = DictationTranscription(
             choice: choice,
-            whisper: {
+            modelIsLoaded: { limit in
+                XCTAssertEqual(limit, 1)
+                return loadsAfter <= limit
+            },
+            model: {
                 asked.append("whisper")
                 guard let whisper else { throw Broken() }
                 return SpeechText(text: whisper, model: "openai_whisper-small")
@@ -128,10 +158,22 @@ final class SpeechModelChoiceTests: XCTestCase {
     // MARK: - Fallback when a Whisper model is chosen
 
     func testIfWhisperCannotWorkTheWordsAppleAlreadyHeardAreUsed() async {
-        // Not loaded, still loading, failed to load and failed on this recording all end up here as an error
+        // It was loaded, and failed on this recording
         let result = await dictate(whisper, whisper: nil, live: .complete("hello"), recorded: .text("again"))
         XCTAssertEqual(result.heard, SpeechText(text: "hello", model: "apple"))
         XCTAssertEqual(result.asked, ["whisper", "live"], "the recording must not be recognized a second time")
+    }
+
+    func testAModelThatIsReadyWithinASecondWritesTheText() async {
+        let result = await dictate(whisper, whisper: "better", loadsAfter: 0.9, live: .complete("draft"))
+        XCTAssertEqual(result.heard, SpeechText(text: "better", model: "openai_whisper-small"))
+        XCTAssertEqual(result.asked, ["whisper"])
+    }
+
+    func testAModelThatNeedsLongerLeavesItToApple() async {
+        let result = await dictate(whisper, whisper: "too late", loadsAfter: 13, live: .complete("draft"))
+        XCTAssertEqual(result.heard, SpeechText(text: "draft", model: "apple"))
+        XCTAssertEqual(result.asked, ["live"])
     }
 
     func testWithLiveWordsOffAppleReadsTheRecording() async {
@@ -149,7 +191,7 @@ final class SpeechModelChoiceTests: XCTestCase {
     func testIfNeitherCanWorkTheErrorSaysSo() async {
         let result = await dictate(whisper, whisper: nil, live: .partial(""), recorded: .fails)
         XCTAssertNil(result.heard)
-        XCTAssertEqual(result.error, .whisperAndApple)
+        XCTAssertEqual(result.error, .modelAndApple)
     }
 
     // MARK: - The shortcut

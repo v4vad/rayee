@@ -111,6 +111,7 @@ struct OnboardingView: View {
     @ObservedObject private var settings = SettingsManager.shared
     @ObservedObject private var status = SystemStatusMonitor.shared
     @ObservedObject private var languages = LivePreviewLanguages.shared
+    @ObservedObject private var speechModels = SpeechModelStore.shared
     @StateObject private var model = OnboardingModel()
     @Environment(\.dismiss) private var dismiss
 
@@ -195,7 +196,7 @@ struct OnboardingView: View {
         if old == .microphone { model.micPreview.stop() }
         if old == .tryIt { model.endPractice() }
         if new == .microphone { model.micPreview.start() }
-        // Apple's files too, even when a Whisper model is chosen: Apple's fills in when that one can't run
+        // Apple's files too, even when another model is chosen: Apple's fills in when that one can't run
         if new == .speechModel { languages.choose(settings.livePreviewLanguage) }
         if new == .tryIt { model.beginPractice() }
     }
@@ -266,11 +267,11 @@ struct OnboardingView: View {
     }
 
     private var speechModelMessage: String {
-        switch SpeechModelChoice(id: settings.selectedWhisperKitModel) {
+        switch SpeechModelChoice(id: settings.selectedSpeechModel) {
         case .apple:
             return "Rayee turns speech into text on this Mac, with the recognizer built into macOS."
-        case .whisper(let name):
-            let size = WhisperModelCatalog.estimatedSizeMB(for: name)
+        case .downloaded(let name):
+            let size = SpeechModelCatalog.sizeMB(for: name)
             return "Rayee turns speech into text on this Mac. The first download is about \(size) MB."
         }
     }
@@ -282,7 +283,13 @@ struct OnboardingView: View {
                     .foregroundStyle(.green)
             } else if appState.isSpeechModelLoading {
                 VStack(spacing: 8) {
-                    ProgressView()
+                    if let progress = speechModels.downloadProgress[settings.selectedSpeechModel], progress < 1 {
+                        ProgressView(value: progress)
+                            .progressViewStyle(.linear)
+                            .frame(width: 220)
+                    } else {
+                        ProgressView()
+                    }
                     Text("Downloading and preparing… this can take a few minutes the first time.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

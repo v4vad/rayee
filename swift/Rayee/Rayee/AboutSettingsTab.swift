@@ -46,6 +46,19 @@ struct AboutSettingsTab: View {
                     Text("Your shortcut, dictionary and choices go back to how they were. History is kept.")
                 }
             }
+
+            Section("Credits") {
+                LabeledContent {
+                    Button("Show Licenses") {
+                        if let file = Bundle.main.url(forResource: "FluidAudio-Licenses", withExtension: "txt") {
+                            NSWorkspace.shared.open(file)
+                        }
+                    }
+                } label: {
+                    Text("Parakeet")
+                    Text("The speech model is [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, based on [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, [converted for the Mac](https://huggingface.co/FluidInference/parakeet-ultra-coreml) by FluidInference. License: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It runs with [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0).")
+                }
+            }
         }
         .formStyle(.grouped)
         .confirmationDialog("Reset all settings?", isPresented: $confirmingReset) {

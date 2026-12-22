@@ -15,7 +15,7 @@ final class UserFacingErrorTests: XCTestCase {
     }
 
     func testWhenNoSpeechModelCanWorkTheMessageFitsAndOffersToTryAgain() {
-        for error in [SpeechUnavailableError.apple, .whisperAndApple] {
+        for error in [SpeechUnavailableError.apple, .modelAndApple] {
             let message = UserFacingError.message(for: error)
             XCTAssertTrue(message.contains("Apple"), message)
             XCTAssertLessThanOrEqual(message.count, RecorderLayout.charsPerLine * RecorderLayout.maxErrorLines)
