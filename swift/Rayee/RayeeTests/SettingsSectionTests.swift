@@ -5,7 +5,6 @@ final class SettingsSectionTests: XCTestCase {
 
     func testOldDeepLinksStillLand() {
         XCTAssertEqual(SettingsSection(deepLink: "models"), .speechModel)
-        XCTAssertEqual(SettingsSection(deepLink: "transformations"), .smartDictation)
         XCTAssertEqual(SettingsSection(deepLink: "vocabulary"), .dictionary)
         XCTAssertEqual(SettingsSection(deepLink: "history"), .history)
     }
@@ -22,6 +21,6 @@ final class SettingsSectionTests: XCTestCase {
 
     func testSidebarOrder() {
         XCTAssertEqual(SettingsSection.allCases.map(\.title),
-                       ["General", "Recording", "Smart Dictation", "Speech Model", "Dictionary", "History", "About"])
+                       ["General", "Recording", "Speech Model", "Dictionary", "History", "About"])
     }
 }

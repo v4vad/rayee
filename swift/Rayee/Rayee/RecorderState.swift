@@ -31,7 +31,6 @@ enum RecorderPhase: Equatable {
     case hidden
     case listening
     case transcribing
-    case cleaningUp
     case pasted
     /// Nowhere to paste: show the text with a Copy button
     case result(text: String)
@@ -43,7 +42,7 @@ enum RecorderPhase: Equatable {
         case .pasted: return 0.8
         case .result: return 20
         case .error: return 8
-        case .hidden, .listening, .transcribing, .cleaningUp: return nil
+        case .hidden, .listening, .transcribing: return nil
         }
     }
 
@@ -67,7 +66,6 @@ enum RecorderCommand: Equatable {
     case none
     case stopRecording
     case cancelRecording
-    case skipCleanup
     case dismiss
 }
 
@@ -108,7 +106,7 @@ enum RecorderLayout {
             return 0
         case .listening where liveLines > 0:
             return compactHeight + lineHeight * CGFloat(Swift.min(liveLines, maxLiveLines)) + liveTextPadding
-        case .listening, .transcribing, .cleaningUp, .pasted:
+        case .listening, .transcribing, .pasted:
             return compactHeight
         case .result(let text):
             return textWithButtons + lineHeight * CGFloat(estimatedLines(text, max: maxResultLines))
@@ -129,7 +127,6 @@ enum RecorderRules {
     static func escape(in phase: RecorderPhase) -> RecorderCommand {
         switch phase {
         case .listening: return .cancelRecording
-        case .cleaningUp: return .skipCleanup
         case .result, .error: return .dismiss
         case .hidden, .transcribing, .pasted: return .none
         }
@@ -138,23 +135,14 @@ enum RecorderRules {
     static func click(in phase: RecorderPhase) -> RecorderCommand {
         switch phase {
         case .listening: return .stopRecording
-        case .cleaningUp: return .skipCleanup
         default: return .none
         }
     }
 
     /// What to show once the transcript is ready.
-    static func afterTranscription(text: String, didPaste: Bool, smartDictationWillRun: Bool) -> RecorderPhase {
+    static func afterTranscription(text: String, didPaste: Bool) -> RecorderPhase {
         if text.isEmpty { return .hidden }
-        if smartDictationWillRun { return .cleaningUp }
         return didPaste ? .pasted : .result(text: text)
-    }
-
-    /// When Smart Dictation finishes, fails or is skipped (`cleaned` is nil for the last two):
-    /// the text to paste (if any) and what to show.
-    static func afterCleanup(raw: String, cleaned: String?, canPaste: Bool) -> (phase: RecorderPhase, pasteText: String?) {
-        let text = cleaned ?? raw
-        return canPaste ? (.pasted, text) : (.result(text: text), nil)
     }
 
     /// Paste only when the user asked (hotkey or menu), the setting is on, there's text,

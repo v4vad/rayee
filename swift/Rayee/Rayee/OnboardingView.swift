@@ -303,8 +303,6 @@ struct OnboardingView: View {
                 }
                 Divider()
                 HotkeyPickerView()
-                Toggle("Clean up my dictation (Smart Dictation)", isOn: $settings.smartDictationEnabled)
-                    .toggleStyle(.switch)
             }
         }
     }

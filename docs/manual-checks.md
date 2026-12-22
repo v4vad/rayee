@@ -17,14 +17,9 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] Dictating into TextEdit shows "Pasted", the shape retracts, and the text is there.
 - [ ] Finder desktop in front: the Copy card appears and Return copies. Pressing the hotkey while the Copy card is open pastes into the previous app, without flicker.
 - [ ] Esc while "Pasted" is showing reaches the app in front.
+- [ ] Two short dictations in quick succession: both are pasted, in the order spoken, and your own clipboard is back afterwards.
+- [ ] Press the hotkey, make a noise without speaking, press it again: the recorder closes, nothing is pasted, and nothing is added to History.
 - [ ] Change the hotkey: the new one works, and the recorder and menu show it.
-
-## Smart Dictation
-
-- [ ] Dictate a question ("what time is the meeting tomorrow"): it comes back cleaned up, not answered.
-- [ ] Start a second dictation during "Cleaning up": both texts are pasted, cleaned, in the order spoken.
-- [ ] Esc during "Cleaning up": the raw text is pasted exactly once, and TextEdit doesn't beep.
-- [ ] Discard while it's still writing: nothing gets pasted.
 
 ## Live preview
 
@@ -32,7 +27,6 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] Pause for 10 s mid-sentence: the recording keeps going, and new words follow on.
 - [ ] Pause twice in one dictation: settled sentences are separated by a space (not "so.And").
 - [ ] A dictation of 1 minute or more: only the last 2–3 lines show, and the recorder doesn't jitter.
-- [ ] Smart Dictation on: the preview shows the raw words, and "Cleaning up" and the paste work as before.
 - [ ] Switch it off: the recorder looks exactly as it does without the feature.
 - [ ] Telugu: the first download shows progress, the preview is in English letters, and the paste is in Telugu script.
 
@@ -45,4 +39,4 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 ## Settings
 
 - [ ] Sidebar: selecting items works and the window sizes sensibly. Opening a menu link while Settings is already open goes to the right page.
-- [ ] History: the search field and filters show inside Settings.
+- [ ] History: the search field and filters show inside Settings. An old dictation that Smart Dictation changed still offers "Show original".

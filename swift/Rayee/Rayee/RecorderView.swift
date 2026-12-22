@@ -54,8 +54,6 @@ struct RecorderView: View {
             listening.transition(.opacity)
         case .transcribing:
             StatusRow(icon: "waveform", text: "Transcribing").transition(.opacity)
-        case .cleaningUp:
-            CleaningUpRow().transition(.opacity)
         case .pasted:
             pasted.transition(.opacity)
         case .result(let text):
@@ -254,20 +252,6 @@ private struct StatusRow: View {
             ShimmerText(text)
         }
         .foregroundStyle(.white.opacity(0.85))
-    }
-}
-
-/// The "Cleaning up" status. Watches the model manager so only this text redraws as the
-/// first-time download progresses ("Downloading model… 45%").
-private struct CleaningUpRow: View {
-    @ObservedObject private var transformManager = MLXTransformManager.shared
-
-    var body: some View {
-        StatusRow(
-            icon: "wand.and.sparkles",
-            text: MLXTransformManager.preparingText(
-                isLoading: transformManager.isModelLoading,
-                downloadFraction: transformManager.downloadProgress) ?? "Cleaning up")
     }
 }
 

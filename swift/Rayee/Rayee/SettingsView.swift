@@ -11,7 +11,6 @@ import SwiftUI
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general
     case recording
-    case smartDictation
     case speechModel
     case dictionary
     case history
@@ -23,7 +22,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "General"
         case .recording: return "Recording"
-        case .smartDictation: return "Smart Dictation"
         case .speechModel: return "Speech Model"
         case .dictionary: return "Dictionary"
         case .history: return "History"
@@ -35,7 +33,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape"
         case .recording: return "waveform"
-        case .smartDictation: return "wand.and.sparkles"
         case .speechModel: return "cpu"
         case .dictionary: return "character.book.closed"
         case .history: return "clock.arrow.circlepath"
@@ -47,7 +44,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     init?(deepLink: String) {
         switch deepLink {
         case "models": self = .speechModel
-        case "transformations": self = .smartDictation
         case "vocabulary": self = .dictionary
         default: self.init(rawValue: deepLink)
         }
@@ -81,7 +77,6 @@ struct SettingsView: View {
         switch selection ?? .general {
         case .general: GeneralSettingsTab()
         case .recording: RecordingSettingsTab()
-        case .smartDictation: SmartDictationSettingsTab()
         case .speechModel: ModelsSettingsTab()
         case .dictionary: VocabularySettingsTab()
         case .history: HistoryView()

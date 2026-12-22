@@ -4,9 +4,9 @@ import XCTest
 final class WhisperKitManagerTests: XCTestCase {
 
     func testBuildVocabularyPrompt() {
-        let words = ["Karthik", "Rayee", "MLX"]
+        let words = ["Karthik", "Rayee", "Telugu"]
         let prompt = WhisperKitManager.buildVocabularyPrompt(from: words)
-        XCTAssertEqual(prompt, "Karthik, Rayee, MLX")
+        XCTAssertEqual(prompt, "Karthik, Rayee, Telugu")
     }
 
     func testBuildVocabularyPromptEmptyList() {

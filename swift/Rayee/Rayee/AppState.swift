@@ -36,9 +36,9 @@ class AppState: ObservableObject {
     /// When Rayee last started or finished something; updates wait for a quiet spell after it
     private(set) var lastActivity: Date?
 
-    /// True while a dictation is being recorded, transcribed, cleaned up or shown
+    /// True while a dictation is being recorded, transcribed or shown
     var isBusy: Bool {
-        status == .recording || status == .transcribing || !cleanups.isEmpty || recorder.phase != .hidden
+        status == .recording || status == .transcribing || recorder.phase != .hidden
     }
 
     /// The transcribed text from your speech
@@ -67,21 +67,6 @@ class AppState: ObservableObject {
     /// For observing state changes
     private var cancellables = Set<AnyCancellable>()
 
-    /// A Smart Dictation clean-up running (or waiting its turn) in the background
-    private struct Cleanup {
-        let raw: String
-        let canPaste: Bool
-        /// Its place in the paste line (nil when there is nowhere to paste)
-        let slot: DeliveryLine.Slot?
-        var task: Task<Void, Never>?
-    }
-    private var cleanups: [Int: Cleanup] = [:]
-    private var nextCleanupID = 0
-    /// The clean-up the recorder is showing ("Cleaning up"); Esc or a click skips this one
-    private var shownCleanupID: Int?
-    /// Clean-ups run one at a time, in the order the dictations were spoken
-    private let cleanupQueue = CleanupQueue()
-
     /// When set (onboarding's "Try it" step), finished text goes here instead of being pasted
     var practiceHandler: ((String) -> Void)?
 
@@ -90,6 +75,8 @@ class AppState: ObservableObject {
     init() {
         setupBindings()
         setupHotkey()
+        // Unit tests must not listen for the user's hotkey or load a model from ~/.rayee
+        guard !Config.isRunningTests else { return }
         startHotkeyListening()
         loadWhisperModel()
     }
@@ -237,38 +224,21 @@ class AppState: ObservableObject {
             transcribedText = text
             status = .ready
 
-            let settings = SettingsManager.shared
-            let smartDictationWillRun = SmartDictationPolicy.willRun(
-                smartDictationEnabled: settings.smartDictationEnabled,
-                text: text
-            )
             // Onboarding's practice box counts as a paste target
-            if let practiceHandler, !didPaste, !smartDictationWillRun, !text.isEmpty {
+            if let practiceHandler, !didPaste, !text.isEmpty {
                 practiceHandler(text)
                 didPaste = true
             }
 
-            let phase = RecorderRules.afterTranscription(
-                text: text, didPaste: didPaste, smartDictationWillRun: smartDictationWillRun)
-            if smartDictationWillRun {
-                recorder.show(phase)
-                let slot = transcriptionCoordinator.pendingSmartDictationSlot
-                runSmartDictation(raw: text, slot: slot, canPaste: slot != nil || practiceHandler != nil)
-            } else if phase == .hidden, showCleanupIndicatorIfRunning() {
-                // Nothing to show for this one; an earlier clean-up is still going
-            } else {
-                shownCleanupID = nil
-                recorder.show(phase)
-            }
+            recorder.show(RecorderRules.afterTranscription(text: text, didPaste: didPaste))
 
         case .cancelled:
             status = .ready
-            if !showCleanupIndicatorIfRunning() { recorder.hide() }
+            recorder.hide()
 
         case .error(let message, let action):
             errorMessage = message
             status = .error
-            shownCleanupID = nil
             // Explain what went wrong; Esc, ✕ or the timer closes it
             recorder.show(.error(message: message, action: action))
         }
@@ -293,7 +263,7 @@ class AppState: ObservableObject {
             }
         }
 
-        // Esc cancels a recording, skips a clean-up, or closes a result or error.
+        // Esc cancels a recording or closes a result or error.
         // Returns true to consume the key; false lets it reach the user's app.
         hotkeyManager.onEscapePressed = { [weak self] in
             guard let self = self else { return false }
@@ -315,17 +285,15 @@ class AppState: ObservableObject {
         case .none: break
         case .stopRecording: stopRecording()
         case .cancelRecording: cancelRecording()
-        case .skipCleanup: skipCleanup()
         case .dismiss: recorder.hide()
         }
     }
 
     /// Cancel recording without transcribing (called when user presses Escape)
-    /// Earlier clean-ups carry on in the background.
     func cancelRecording() {
         transcriptionCoordinator.cancel()
         status = .ready
-        if !showCleanupIndicatorIfRunning() { recorder.hide() }
+        recorder.hide()
     }
 
     private func copyToClipboard(_ text: String) {
@@ -335,104 +303,5 @@ class AppState: ObservableObject {
         pasteboard.setString(text, forType: .string)
         transcribedText = text
         recorder.hide()
-    }
-
-    // MARK: - Smart Dictation
-
-    /// Cleans up the transcript in the background, then pastes it (or shows it, when there's nowhere to paste).
-    /// A newer dictation can start meanwhile; clean-ups run one at a time and pastes keep the spoken order.
-    private func runSmartDictation(raw: String, slot: DeliveryLine.Slot?, canPaste: Bool) {
-        let id = nextCleanupID
-        nextCleanupID += 1
-        cleanups[id] = Cleanup(raw: raw, canPaste: canPaste, slot: slot, task: nil)
-        shownCleanupID = id
-        let task = cleanupQueue.enqueue { [weak self] in
-            // Skipped while waiting for an earlier clean-up: the skip already delivered the raw text
-            guard !Task.isCancelled else { return }
-            var cleaned: String?
-            do {
-                // The returned text is the final result; the streamed pieces aren't shown any more.
-                let finalText = try await MLXTransformManager.shared.streamTransform(
-                    text: raw, type: .smartDictation, onToken: { _ in })
-                let result = MLXTransformManager.cleanedOutput(finalText, input: raw)
-                if !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    cleaned = result
-                }
-            } catch is CancellationError {
-                return
-            } catch where Task.isCancelled {
-                // Cancelled, but reported as another error type (FoundationModels has its own)
-                return
-            } catch {
-                AppLogger.log("Smart Dictation failed: \(error.localizedDescription)", category: "mlx")
-            }
-            // Skipped while the model was finishing: the skip already delivered the raw text
-            guard !Task.isCancelled else { return }
-            self?.finishCleanup(id: id, cleaned: cleaned)
-        }
-        cleanups[id]?.task = task
-    }
-
-    private func finishCleanup(id: Int, cleaned: String?) {
-        guard let cleanup = cleanups.removeValue(forKey: id) else { return }
-        lastActivity = Date()
-        saveSmartDictationHistory(raw: cleanup.raw, cleaned: cleaned)
-        let outcome = RecorderRules.afterCleanup(raw: cleanup.raw, cleaned: cleaned, canPaste: cleanup.canPaste)
-        if let text = outcome.pasteText {
-            deliver(text, slot: cleanup.slot)
-        } else if let slot = cleanup.slot {
-            transcriptionCoordinator.deliveryLine.drop(slot)
-        }
-        transcribedText = cleaned ?? cleanup.raw
-        // The recorder shows only the newest dictation: an older clean-up changes it only
-        // when it is the one on screen and nothing newer is being recorded or transcribed.
-        if shownCleanupID == id {
-            shownCleanupID = nil
-            // A newer recording or transcription has already replaced "Cleaning up" on the recorder
-            if recorder.phase == .cleaningUp { recorder.show(outcome.phase) }
-        }
-    }
-
-    /// Esc or a click during "Cleaning up": use the raw text now (in its turn in the paste line).
-    /// Earlier clean-ups still running are ahead of it in the line, so they are skipped too.
-    private func skipCleanup() {
-        guard let shown = shownCleanupID, cleanups[shown] != nil else { return }
-        for id in CleanupSkip.ids(upTo: shown, among: Array(cleanups.keys)) {
-            cleanups[id]?.task?.cancel()
-            finishCleanup(id: id, cleaned: nil)
-        }
-    }
-
-    /// Puts "Cleaning up" back on the recorder if the clean-up it showed is still running.
-    private func showCleanupIndicatorIfRunning() -> Bool {
-        guard let id = shownCleanupID, cleanups[id] != nil else { return false }
-        recorder.show(.cleaningUp)
-        return true
-    }
-
-    /// Hands the text to onboarding's practice box, or fills its place in the paste line.
-    private func deliver(_ text: String, slot: DeliveryLine.Slot?) {
-        if let practiceHandler {
-            practiceHandler(text)
-            if let slot { transcriptionCoordinator.deliveryLine.drop(slot) }
-            return
-        }
-        if let slot { transcriptionCoordinator.deliveryLine.fill(slot, text) }
-    }
-
-    /// Smart Dictation holds back the history save until the clean-up ends.
-    /// Saves the cleaned text (with the original), or just the original if the clean-up didn't finish.
-    private func saveSmartDictationHistory(raw: String, cleaned: String?) {
-        let model = SettingsManager.shared.selectedWhisperKitModel
-        if let cleaned {
-            HistoryManager.shared.saveTranscription(
-                text: cleaned,
-                model: model,
-                originalText: raw,
-                transformations: TransformationType.smartDictation.rawValue
-            )
-        } else {
-            HistoryManager.shared.saveTranscription(text: raw, model: model)
-        }
     }
 }

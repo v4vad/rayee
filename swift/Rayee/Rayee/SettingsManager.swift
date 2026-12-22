@@ -20,16 +20,16 @@ enum SettingsKey {
     static let vocabularyList = "vocabularyList"
     static let soundsEnabled = "soundsEnabled"
     static let silenceDuration = "silenceDuration"
-    // Removed in the design refresh; only migrateRemovedSettings reads them
+    // Removed settings; only migrateRemovedSettings reads them
     static let timeoutEnabled = "timeoutEnabled"
     static let transformationsEnabled = "transformationsEnabled"
     static let enabledTransformations = "enabledTransformations"
+    static let smartDictationEnabled = "smartDictationEnabled"
+    static let transformModel = "transformModel"
     static let hasCompletedSetup = "hasCompletedSetup"
     static let adaptiveVADEnabled = "adaptiveVADEnabled"
     static let selectedWhisperKitModel = "selectedWhisperKitModel"
-    static let smartDictationEnabled = "smartDictationEnabled"
     static let recorderStyle = "recorderStyle"
-    static let transformModel = "transformModel"
     static let livePreviewEnabled = "livePreviewEnabled"
     static let livePreviewLanguage = "livePreviewLanguage"
 }
@@ -161,27 +161,9 @@ class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(adaptiveVADEnabled, forKey: SettingsKey.adaptiveVADEnabled) }
     }
 
-    // Whether Smart Dictation auto-processes transcriptions with the LLM (default: off)
-    @Published var smartDictationEnabled: Bool {
-        didSet { UserDefaults.standard.set(smartDictationEnabled, forKey: SettingsKey.smartDictationEnabled) }
-    }
-
     // Where the recorder appears: out of the notch when there is one, or always floating under the menu bar
     @Published var recorderStyle: RecorderStyle {
         didSet { UserDefaults.standard.set(recorderStyle.rawValue, forKey: SettingsKey.recorderStyle) }
-    }
-
-    // Which on-device text model runs transformations: a TransformModel raw value, or
-    // TransformModelSelection.automaticTag. Automatic is saved as no value at all.
-    @Published var transformModel: String {
-        didSet {
-            guard !isReloadingTransformModel else { return }
-            if transformModel == TransformModelSelection.automaticTag {
-                UserDefaults.standard.removeObject(forKey: SettingsKey.transformModel)
-            } else {
-                UserDefaults.standard.set(transformModel, forKey: SettingsKey.transformModel)
-            }
-        }
     }
 
     // Show draft words in the recorder while speaking
@@ -192,18 +174,6 @@ class SettingsManager: ObservableObject {
     // Language for the live preview (BCP-47)
     @Published var livePreviewLanguage: String {
         didSet { UserDefaults.standard.set(livePreviewLanguage, forKey: SettingsKey.livePreviewLanguage) }
-    }
-
-    // True while `reloadTransformModelFromDefaults` updates the value, so it isn't written back
-    private var isReloadingTransformModel = false
-
-    // Re-reads the saved text model choice into memory without writing anything back
-    func reloadTransformModelFromDefaults() {
-        isReloadingTransformModel = true
-        defer { isReloadingTransformModel = false }
-        transformModel = TransformModelSelection(
-            savedValue: UserDefaults.standard.string(forKey: SettingsKey.transformModel)
-        ).tag
     }
 
     private static let fwToWhisperKitNames: [String: String] = [
@@ -235,7 +205,10 @@ class SettingsManager: ObservableObject {
     }
 
     private init() {
-        Self.migrateRemovedSettings(in: UserDefaults.standard)
+        // Unit tests share the installed app's saved settings, so they must not delete any
+        if !Config.isRunningTests {
+            Self.migrateRemovedSettings(in: UserDefaults.standard)
+        }
 
         // Load saved settings or use defaults
 
@@ -304,18 +277,6 @@ class SettingsManager: ObservableObject {
         self.recorderStyle = RecorderStyle(
             rawValue: UserDefaults.standard.string(forKey: SettingsKey.recorderStyle) ?? "") ?? .automatic
 
-        // Load smart dictation setting (default: false — opt-in)
-        if UserDefaults.standard.object(forKey: SettingsKey.smartDictationEnabled) != nil {
-            self.smartDictationEnabled = UserDefaults.standard.bool(forKey: SettingsKey.smartDictationEnabled)
-        } else {
-            self.smartDictationEnabled = false
-        }
-
-        // Load text model choice (unknown or missing → Automatic)
-        self.transformModel = TransformModelSelection(
-            savedValue: UserDefaults.standard.string(forKey: SettingsKey.transformModel)
-        ).tag
-
         // Load live preview (on unless turned off)
         if UserDefaults.standard.object(forKey: SettingsKey.livePreviewEnabled) != nil {
             self.livePreviewEnabled = UserDefaults.standard.bool(forKey: SettingsKey.livePreviewEnabled)
@@ -352,23 +313,17 @@ class SettingsManager: ObservableObject {
         soundsEnabled = true
         silenceDuration = 30.0
         adaptiveVADEnabled = false
-        smartDictationEnabled = false
         recorderStyle = .automatic
-        // Automatic is saved as no value; setting it removes the saved key
-        transformModel = TransformModelSelection.automaticTag
         livePreviewEnabled = true
         livePreviewLanguage = LivePreviewLanguages.defaultIdentifier
     }
 
-    /// The design refresh removed three settings. Carry over what they meant, then delete them:
-    /// with "Enable text transformations" off, Smart Dictation never ran, so it stays off.
+    /// Deletes the saved values of settings Rayee no longer has.
     static func migrateRemovedSettings(in defaults: UserDefaults) {
-        if defaults.object(forKey: SettingsKey.transformationsEnabled) != nil,
-           !defaults.bool(forKey: SettingsKey.transformationsEnabled) {
-            defaults.set(false, forKey: SettingsKey.smartDictationEnabled)
-        }
         defaults.removeObject(forKey: SettingsKey.transformationsEnabled)
         defaults.removeObject(forKey: SettingsKey.enabledTransformations)
         defaults.removeObject(forKey: SettingsKey.timeoutEnabled)
+        defaults.removeObject(forKey: SettingsKey.smartDictationEnabled)
+        defaults.removeObject(forKey: SettingsKey.transformModel)
     }
 }
