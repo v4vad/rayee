@@ -2,8 +2,8 @@
 //  AudioRecorder.swift
 //  Rayee
 //
-//  Records 16kHz mono Float32 audio with AVAudioEngine and stops automatically
-//  after the user has been silent for the configured time.
+//  Records 16kHz mono Float32 audio and stops automatically after the user has been
+//  silent for the configured time. MicrophoneStandby opens the microphone.
 //
 
 import Foundation
@@ -33,39 +33,42 @@ struct RecordingResult {
     let audioData: [Float]      // 16kHz mono samples, passed straight to WhisperKit
 }
 
-class AudioRecorder {
-    // Audio format settings - Whisper expects 16kHz mono
-    private let sampleRate: Double = Config.audioSampleRate
-    private let channels: AVAudioChannelCount = 1  // Mono
+/// Records one dictation. Its methods and callbacks are used on the main thread, except `onRawBuffer`.
+final class AudioRecorder: @unchecked Sendable {
+    private let silenceDuration: TimeInterval   // How long silence triggers stop
+    private let microphones: MicrophoneSource
+    private let clock: () -> TimeInterval
 
-    // Silence detection settings
-    private var silenceDuration: TimeInterval   // How long silence triggers stop
-    private let maxDuration: TimeInterval = Config.maxRecordingDuration  // Always enforced
+    /// Used only on `microphones.queue`
+    private var microphone: OpenMicrophone?
 
-    // Speech detection and which samples to keep (see SpeechGate)
-    private let adaptiveVADEnabled: Bool
-    private var gate: SpeechGate
-
-    // Audio engine components
-    private var audioEngine: AVAudioEngine?
-    private var inputNode: AVAudioInputNode?
-
-    // Recording state
+    // Guarded by `lock`: the main thread and the audio thread both use these
+    private let lock = NSLock()
     private var isRecording = false
-    private var recordingStartTime: Date?
-    private var lastSpeechTime: Date?
+    private var gate: SpeechGate
+    private var start: MicrophoneStart
+    private var lastSpeechTime: TimeInterval?
+    /// Until when the microphone may pick up Rayee's own start sound
+    private var startSoundEnds: TimeInterval = 0
 
     // Callbacks
+    /// The recording is over: with audio, without any, or because the microphone couldn't be started
     var onRecordingComplete: ((Result<RecordingResult, AudioRecorderError>) -> Void)?
+    /// The microphone really hears now: time for the start sound and the red dot. Called once at most.
+    var onListening: (() -> Void)?
     var onAudioLevel: ((Float) -> Void)?  // For UI feedback
     /// Every converted 16kHz mono buffer, silence included, before the speech gate. Called on the audio thread.
     var onRawBuffer: ((AVAudioPCMBuffer) -> Void)?
 
     init(silenceDuration: TimeInterval = Config.defaultSilenceDuration,
-         adaptiveVADEnabled: Bool = false) {
+         adaptiveVADEnabled: Bool = false,
+         microphones: MicrophoneSource = MicrophoneStandby.shared,
+         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.silenceDuration = silenceDuration
-        self.adaptiveVADEnabled = adaptiveVADEnabled
+        self.microphones = microphones
+        self.clock = clock
         self.gate = SpeechGate(adaptive: adaptiveVADEnabled)
+        self.start = MicrophoneStart(requestedAt: clock())
     }
 
     // MARK: - Public Methods
@@ -86,6 +89,7 @@ class AudioRecorder {
             print("[AudioRecorder] Permission not determined, requesting...")
             let granted = await AVCaptureDevice.requestAccess(for: .audio)
             print("[AudioRecorder] Permission request result: \(granted)")
+            if granted { MicrophoneStandby.shared.refresh() }
             return granted
         case .denied:
             print("[AudioRecorder] Permission denied by user")
@@ -104,106 +108,101 @@ class AudioRecorder {
         return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     }
 
-    /// Start recording audio
-    /// Recording will automatically stop when silence is detected or max duration reached
-    func startRecording() throws {
-        guard !isRecording else {
-            print("[AudioRecorder] Already recording")
-            return
+    /// Start recording. Returns at once; the microphone is opened in the background. If that fails,
+    /// `onRecordingComplete` says so. It stops by itself after silence or at the longest duration.
+    func startRecording() {
+        let isNew = lock.withLock {
+            defer { isRecording = true }
+            return !isRecording
         }
-
-        // Reset state
-        gate = SpeechGate(adaptive: adaptiveVADEnabled)
-        recordingStartTime = Date()
-        lastSpeechTime = nil
-        isRecording = true
-
-        // Create audio engine
-        audioEngine = AVAudioEngine()
-        guard let engine = audioEngine else {
-            throw AudioRecorderError.engineStartFailed("Failed to create audio engine")
-        }
-
-        inputNode = engine.inputNode
-        guard let input = inputNode else {
-            throw AudioRecorderError.engineStartFailed("No audio input available")
-        }
-
-        // Get the native format and create our target format
-        let nativeFormat = input.outputFormat(forBus: 0)
-
-        // Our target format: 16kHz, mono, float32
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: sampleRate,
-            channels: channels,
-            interleaved: false
-        ) else {
-            throw AudioRecorderError.engineStartFailed("Failed to create target audio format")
-        }
-
-        // Create converter from native format to our target format
-        guard let converter = AVAudioConverter(from: nativeFormat, to: targetFormat) else {
-            throw AudioRecorderError.engineStartFailed("Failed to create audio converter")
-        }
-
-        // Calculate buffer sizes
-        // We'll process in 100ms chunks for responsive silence detection
-        let bufferSize = AVAudioFrameCount(nativeFormat.sampleRate * 0.1)
-
-        // Install tap on input node
-        input.installTap(onBus: 0, bufferSize: bufferSize, format: nativeFormat) { [weak self] buffer, time in
-            self?.processAudioBuffer(buffer, converter: converter, targetFormat: targetFormat)
-        }
-
-        // Start the engine
-        do {
-            try engine.start()
-            print("[AudioRecorder] Recording started")
-        } catch {
-            isRecording = false
-            audioEngine = nil
-            throw AudioRecorderError.engineStartFailed(error.localizedDescription)
-        }
+        guard isNew else { return }
+        openMicrophone(fresh: false)
+        checkForAudio()
     }
 
-    /// Stop recording and save the audio file
+    /// Stop recording and hand over the audio
     func stopRecording() {
-        guard isRecording else { return }
-
-        isRecording = false
-
-        // Stop and clean up audio engine
-        inputNode?.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
-        inputNode = nil
-
+        guard let kept = end() else { return }
         print("[AudioRecorder] Recording stopped")
-
-        // Check if we got any audio
-        let audioData = gate.kept
-        if audioData.isEmpty {
+        if kept.isEmpty {
             onRecordingComplete?(.failure(.noAudioRecorded))
-            return
+        } else {
+            let duration = Double(kept.count) / Config.audioSampleRate
+            onRecordingComplete?(.success(RecordingResult(duration: duration, audioData: kept)))
         }
-
-        let duration = Double(audioData.count) / sampleRate
-        onRecordingComplete?(.success(RecordingResult(duration: duration, audioData: audioData)))
     }
 
     /// Cancel recording without saving
     func cancelRecording() {
-        isRecording = false
-        inputNode?.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
-        inputNode = nil
-        gate = SpeechGate(adaptive: adaptiveVADEnabled)
+        guard end() != nil else { return }
         print("[AudioRecorder] Recording cancelled")
     }
 
-    // MARK: - Private Methods
+    /// Call when the start sound plays, so it isn't taken for speech
+    func startSoundPlayed() {
+        lock.withLock { startSoundEnds = clock() + Config.startSoundWindow }
+    }
+
+    // MARK: - The microphone
+
+    /// Keeps `self` until the work is done, so a recorder nobody uses any more still turns its microphone off.
+    private func openMicrophone(fresh: Bool) {
+        microphones.queue.async { [self] in
+            // Stopped or cancelled before it was this recording's turn
+            guard lock.withLock({ isRecording }) else { return }
+            microphone?.stop()
+            microphone = nil
+            do {
+                let opened = try microphones.open(fresh: fresh) { [weak self] in self?.process($0) }
+                microphone = opened.microphone
+                lock.withLock { start.microphoneStarted(at: clock(), wasPrepared: opened.wasPrepared) }
+            } catch {
+                let reason = error as? AudioRecorderError ?? .engineStartFailed(error.localizedDescription)
+                DispatchQueue.main.async { self.fail(reason) }
+            }
+        }
+    }
+
+    /// Looks regularly whether audio is coming in, until it is or the recording is over
+    private func checkForAudio() {
+        let verdict: MicrophoneStart.Verdict? = lock.withLock { isRecording ? start.check(at: clock()) : nil }
+        switch verdict {
+        case nil, .hearing:
+            return
+        case .giveUp:
+            fail(.engineStartFailed("No audio arrived"))
+            return
+        case .setUpFresh:
+            AppLogger.log("The prepared microphone gave no audio, setting up a new one", category: "audio")
+            openMicrophone(fresh: true)
+        case .keepWaiting:
+            break
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.checkForAudio() }
+    }
+
+    private func fail(_ error: AudioRecorderError) {
+        guard end() != nil else { return }
+        onRecordingComplete?(.failure(error))
+    }
+
+    /// Ends the recording and turns the microphone off. Returns the audio kept, or nil if it had already ended.
+    private func end() -> [Float]? {
+        let kept: [Float]? = lock.withLock {
+            guard isRecording else { return nil }
+            isRecording = false
+            return gate.kept
+        }
+        guard kept != nil else { return nil }
+        microphones.queue.async { [self] in
+            microphone?.stop()
+            microphone = nil
+            microphones.recordingEnded()
+        }
+        return kept
+    }
+
+    // MARK: - Audio
 
     /// Converts one microphone buffer to 16kHz mono.
     /// The input block hands the buffer over exactly once, then reports "no data for now".
@@ -239,56 +238,37 @@ class AudioRecorder {
         return output
     }
 
-    /// Process incoming audio buffer
-    private func processAudioBuffer(
-        _ buffer: AVAudioPCMBuffer,
-        converter: AVAudioConverter,
-        targetFormat: AVAudioFormat
-    ) {
-        guard isRecording else { return }
+    /// Handles one 16kHz mono buffer, on the audio thread
+    private func process(_ buffer: AVAudioPCMBuffer) {
+        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0,
+              lock.withLock({ isRecording }) else { return }
+        onRawBuffer?(buffer)
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        let rms = sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
 
-        // Convert to our target format (16kHz mono)
-        guard let convertedBuffer = AudioRecorder.convert(buffer, using: converter, to: targetFormat),
-              let channelData = convertedBuffer.floatChannelData?[0] else {
-            return
-        }
-        let frameLength = Int(convertedBuffer.frameLength)
-        guard frameLength > 0 else { return }
-        onRawBuffer?(convertedBuffer)
-        let samples = Array(UnsafeBufferPointer(start: channelData, count: frameLength))
-
-        // Calculate audio level (RMS)
-        let rms = sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(frameLength))
-
-        // Report audio level to UI
-        DispatchQueue.main.async { [weak self] in
-            self?.onAudioLevel?(rms)
-        }
-
-        // Decide whether this is speech and which samples to keep
-        let now = Date()
-        if gate.feed(samples, rms: rms) {
+        lock.lock()
+        guard isRecording else { lock.unlock(); return }
+        let now = clock()
+        if gate.feed(samples, rms: rms, startSoundMayBeHeard: now < startSoundEnds) {
             lastSpeechTime = now
         }
+        let isFirst = start.firstBufferAt == nil
+        let isTimeToTalk = start.audioArrived(at: now, isBlank: rms == 0, roomMeasured: gate.roomMeasured)
+        let delay = start.delay ?? 0
+        let isTooLong = now - start.requestedAt >= Config.maxRecordingDuration
+        let isSilent = gate.speechDetected && now - (lastSpeechTime ?? now) >= silenceDuration
+        lock.unlock()
 
-        // Check stopping conditions
-        let elapsed = now.timeIntervalSince(recordingStartTime ?? now)
-
-        // Stop if max duration reached (only if timeout is enabled)
-        if elapsed >= maxDuration {
-            print("[AudioRecorder] Max duration reached")
-            DispatchQueue.main.async { [weak self] in
-                self?.stopRecording()
-            }
-            return
+        if isFirst {
+            AppLogger.log(String(format: "First audio %.3f s after the shortcut", delay), category: "audio")
         }
-
-        // Stop if silence after speech
-        if gate.speechDetected, let lastSpeech = lastSpeechTime,
-           now.timeIntervalSince(lastSpeech) >= silenceDuration {
-            print("[AudioRecorder] Silence detected, stopping")
-            DispatchQueue.main.async { [weak self] in
-                self?.stopRecording()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.lock.withLock({ self.isRecording }) else { return }
+            if isTimeToTalk { self.onListening?() }
+            self.onAudioLevel?(rms)
+            if isTooLong || isSilent {
+                print("[AudioRecorder] \(isTooLong ? "Max duration reached" : "Silence detected"), stopping")
+                self.stopRecording()
             }
         }
     }
@@ -307,6 +287,11 @@ struct SpeechGate {
 
     private var preRoll: [Float] = []
     private var calibrationRMS: [Float] = []
+    /// Samples of possible start sound so far
+    private var startSoundSamples = 0
+
+    /// False while adaptive mode still measures the room
+    var roomMeasured: Bool { !adaptive || calibrationRMS.count >= calibrationChunkTarget }
 
     init(
         fixedThreshold: Float = Config.silenceThreshold,
@@ -319,7 +304,10 @@ struct SpeechGate {
     }
 
     /// Feeds one chunk of 16kHz samples with its RMS level. Returns true if the chunk is speech.
-    mutating func feed(_ samples: [Float], rms: Float) -> Bool {
+    /// - Parameter startSoundMayBeHeard: Rayee's start sound may be in this chunk. It lasts under 0.05 s,
+    ///   so it's in two chunks at most. Those don't count as speech but stay in the pre-roll; anything that
+    ///   goes on for longer is the user.
+    mutating func feed(_ samples: [Float], rms: Float, startSoundMayBeHeard: Bool = false) -> Bool {
         // Adaptive mode: the first chunks measure the room. Keep their audio in the
         // pre-roll anyway, because the user may already be talking.
         if adaptive && calibrationRMS.count < calibrationChunkTarget {
@@ -332,7 +320,11 @@ struct SpeechGate {
             return false
         }
 
-        let isSpeech = rms > threshold
+        var isSpeech = rms > threshold
+        if isSpeech && !speechDetected && startSoundMayBeHeard {
+            startSoundSamples += samples.count
+            isSpeech = Double(startSoundSamples) > Config.startSoundAllowance * Config.audioSampleRate
+        }
         if isSpeech && !speechDetected {
             speechDetected = true
             kept.append(contentsOf: preRoll)

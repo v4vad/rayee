@@ -8,7 +8,8 @@ macOS menu bar app built with SwiftUI. No server. How a dictation flows and the 
 - `TranscriptionCoordinator` runs one dictation: record → transcribe → tidy → deliver
 - `AppState` is the shared state all views read; `DictationDelivery` pastes them one at a time, in order (pure)
 - `HotkeyManager` (global hotkey, CGEvent tap), `HotkeyPickerView` (choosing it)
-- `AudioRecorder` (mic, speech detection, silence auto-stop), `AudioLevelMonitor` (waveform levels), `AudioFeedback` (start/stop sounds)
+- `MicrophoneStart` (when to signal "talk now", give up, or reuse a prepared microphone; pure), `MicrophoneStandby` (keeps the microphone ready but off, and opens it)
+- `AudioRecorder` (one recording: speech detection, silence auto-stop), `AudioLevelMonitor` (waveform levels), `AudioFeedback` (start/stop sounds)
 - `WhisperKitManager` (speech to text), `WhisperKitModelManager` (speech model catalog, downloads, recommended model), `SpeechModelFiles` (what's on disk, whether it's complete, load or download)
 - `SpeechModelChoice` (which model is chosen, whether it's ready, and whose text wins; pure)
 - `LiveTranscriber` (Apple's recognizer: preview, final text, recorded audio), `LiveTranscript` (draft vs settled words), `LivePreviewLanguages` (Apple's languages: list, state and downloads)

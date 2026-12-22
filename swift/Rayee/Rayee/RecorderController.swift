@@ -32,6 +32,8 @@ final class RecorderController: ObservableObject {
     @Published private(set) var phase: RecorderPhase = .hidden
     @Published private(set) var mode: RecorderLayoutMode = .capsule(gap: 30)
     @Published private(set) var recordingDuration: TimeInterval = 0
+    /// The red dot shows only once the microphone really hears the user
+    @Published private(set) var isMicrophoneOn = false
     /// Words heard so far while listening
     @Published private(set) var liveTranscript = LiveTranscript()
     /// Lines the live words have needed so far; the body never shrinks while recording
@@ -71,6 +73,7 @@ final class RecorderController: ObservableObject {
         if phase == .hidden { placeOnCurrentScreen() }
 
         if newPhase == .listening {
+            isMicrophoneOn = false
             startTimer()
         } else {
             stopTimer()
@@ -116,6 +119,12 @@ final class RecorderController: ObservableObject {
         }
         orderOutWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// The first audio of this recording has arrived
+    func microphoneHears() {
+        guard phase == .listening else { return }
+        isMicrophoneOn = true
     }
 
     /// Shows the latest live words. The body grows only when a line is added, not on every update.
