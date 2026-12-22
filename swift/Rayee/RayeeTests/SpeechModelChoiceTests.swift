@@ -16,7 +16,7 @@ final class SpeechModelChoiceTests: XCTestCase {
     func testHistoryNamesAppleAndParakeetInPlainWords() {
         XCTAssertEqual(SpeechModelChoice.historyName("apple"), "Apple")
         XCTAssertEqual(SpeechModelChoice.historyName("parakeet-ultra"), "Parakeet")
-        XCTAssertEqual(SpeechModelChoice.historyName("openai_whisper-small"), "openai_whisper-small")
+        XCTAssertEqual(SpeechModelChoice.historyName("openai_whisper-small"), "Whisper Small")
     }
 
     // MARK: - Is it ready?

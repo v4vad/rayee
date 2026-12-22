@@ -72,37 +72,36 @@ final class SpeechModelCatalogTests: XCTestCase {
     }
 
     func testUncompressedTurboIsNotMistakenForSmall() {
-        XCTAssertEqual(WhisperModelCatalog.estimatedSizeMB(for: "openai_whisper-large-v3_turbo"), 1600)
-        XCTAssertEqual(WhisperModelCatalog.estimatedSizeMB(for: "openai_whisper-small"), 244)
-    }
-
-    func testOnlyParakeetIsRecommended() {
-        XCTAssertTrue(SpeechModelCatalog.description(for: "parakeet-ultra").hasPrefix("Recommended — fast"))
-        for whisper in ["openai_whisper-small", WhisperModelCatalog.preferred] {
-            XCTAssertFalse(SpeechModelCatalog.description(for: whisper).contains("Recommended"))
-        }
+        XCTAssertEqual(WhisperModelCatalog.estimatedSizeMB(for: "openai_whisper-large-v3_turbo"), 3100)
+        XCTAssertEqual(WhisperModelCatalog.estimatedSizeMB(for: "openai_whisper-small"), 486)
     }
 
     func testModelsHavePlainNames() {
-        XCTAssertEqual(SpeechModelCatalog.name(for: "parakeet-ultra"), "Parakeet")
-        XCTAssertEqual(SpeechModelCatalog.name(for: "openai_whisper-small"), "Whisper small")
-        XCTAssertEqual(SpeechModelCatalog.sizeMB(for: "parakeet-ultra"), 632)
-        XCTAssertEqual(SpeechModelCatalog.sizeMB(for: "openai_whisper-small"), 244)
+        let names = [
+            "parakeet-ultra": "Parakeet",
+            "openai_whisper-small": "Whisper Small",
+            "openai_whisper-large-v3-v20240930_turbo_632MB": "Whisper Large (turbo)",
+            "openai_whisper-large-v3-v20240930_626MB": "Whisper Large (turbo)",
+            "openai_whisper-large-v3_turbo_954MB": "Whisper Large v3 (turbo)",
+            "openai_whisper-large-v2_949MB": "Whisper Large v2",
+            "openai_whisper-tiny.en": "Whisper Tiny (English)",
+            "distil-whisper_distil-large-v3_594MB": "Distil-Whisper Large v3",
+            "small": "Whisper Small",
+            "something-new": "something-new",
+        ]
+        for (id, name) in names { XCTAssertEqual(SpeechModelCatalog.name(for: id), name) }
     }
 
-    func testTurboModelsGetTheTurboDescription() {
-        XCTAssertEqual(WhisperModelCatalog.description(for: "openai_whisper-large-v3_turbo"), "Fast large model, great accuracy")
+    func testTheShortListIsTheSameFourWhateverIsInUse() {
+        XCTAssertEqual(SpeechModelCatalog.shortList(bestWhisper: "big_turbo").map(\.id),
+                       ["parakeet-ultra", "apple", "openai_whisper-small", "big_turbo"])
     }
 
-    func testParakeetIsShownFirstThenAFewWhisperModelsAndTheOneInUse() {
-        let available = ["openai_whisper-base", "openai_whisper-small", "big_turbo", "openai_whisper-tiny", "parakeet-ultra"]
-        let usual = ["parakeet-ultra", "big_turbo", "openai_whisper-small", "openai_whisper-base"]
-        for selected in usual + ["apple"] {
-            XCTAssertEqual(SpeechModelCatalog.featured(bestWhisper: "big_turbo", selected: selected, available: available), usual)
-        }
-        XCTAssertEqual(
-            SpeechModelCatalog.featured(bestWhisper: "big_turbo", selected: "openai_whisper-tiny", available: available),
-            usual + ["openai_whisper-tiny"])
+    func testOnlyWhisperUsesTheDictionary() {
+        XCTAssertTrue(SpeechModelCatalog.usesDictionary(.downloaded("openai_whisper-small")))
+        XCTAssertTrue(SpeechModelCatalog.usesDictionary(.downloaded(WhisperModelCatalog.preferred)))
+        XCTAssertFalse(SpeechModelCatalog.usesDictionary(.downloaded("parakeet-ultra")))
+        XCTAssertFalse(SpeechModelCatalog.usesDictionary(.apple))
     }
 
     func testDownloadProgressIsPublishedOncePerPercent() {

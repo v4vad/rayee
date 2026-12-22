@@ -54,4 +54,76 @@ final class HistoryManagerTests: XCTestCase {
         XCTAssertEqual(reopened.transcriptions.map(\.text), ["New one.", "Hello there."])
         XCTAssertEqual(reopened.transcriptions.map(\.wasTransformed), [false, true])
     }
+
+    // MARK: - The newest dictation
+
+    func testTheNewestIsFoundAfterARestartAndWhileSearching() {
+        let history = HistoryManager(dbPath: dbPath)
+        XCTAssertNil(history.newest)
+        history.saveTranscription(text: "Apples.", model: "small")
+        history.saveTranscription(text: "Pears.", model: "small")
+        XCTAssertEqual(history.newest?.text, "Pears.")
+
+        let reopened = HistoryManager(dbPath: dbPath)
+        XCTAssertEqual(reopened.newest?.text, "Pears.")
+        reopened.performSearch(query: "Apples")
+        waitForRows(reopened, 1)
+        XCTAssertEqual(reopened.newest?.text, "Pears.")
+        reopened.saveTranscription(text: "Plums.", model: "small")
+        XCTAssertEqual(reopened.newest?.text, "Plums.")
+        XCTAssertEqual(reopened.transcriptions.map(\.text), ["Apples."])
+    }
+
+    // MARK: - Deleting and undo
+
+    func testUndoBringsBackEverythingAboutADictation() throws {
+        makeOldDatabase()
+        let history = HistoryManager(dbPath: dbPath)
+        waitForRows(history, 1)
+        history.saveTranscription(text: "New one.", model: "small")
+        let before = history.transcriptions
+
+        history.deleteTranscriptions(ids: Set(before.map(\.id)))
+        XCTAssertNil(history.newest)
+        XCTAssertEqual(HistoryManager(dbPath: dbPath).newest, nil, "deleted from the file at once")
+        history.undoDelete()
+        waitForRows(history, 2)
+        XCTAssertEqual(history.transcriptions.map(\.id), before.map(\.id))
+        XCTAssertEqual(history.transcriptions.last?.originalText, "um hello there")
+        XCTAssertEqual(history.newest?.text, "New one.")
+        XCTAssertTrue(history.recentlyDeleted.isEmpty)
+    }
+
+    func testAForgottenDeletionStaysDeleted() {
+        let history = HistoryManager(dbPath: dbPath)
+        history.saveTranscription(text: "Gone.", model: "small")
+        history.deleteTranscriptions(ids: [history.newest!.id])
+        history.forgetDeleted()
+        history.undoDelete()
+        XCTAssertNil(history.newest)
+    }
+
+    func testClearingEverythingCannotBeUndone() {
+        let history = HistoryManager(dbPath: dbPath)
+        history.saveTranscription(text: "One.", model: "small")
+        history.saveTranscription(text: "Two.", model: "small")
+        history.deleteTranscriptions(ids: [history.newest!.id])
+        history.clearAllHistory()
+        history.undoDelete()
+        XCTAssertNil(history.newest)
+        XCTAssertTrue(history.transcriptions.isEmpty)
+    }
+
+    func testPagesFollowOnAfterADeletionWithoutGapsOrRepeats() {
+        let writer = HistoryManager(dbPath: dbPath)
+        for n in 1...120 { writer.saveTranscription(text: "Number \(n).", model: "small") }
+        let history = HistoryManager(dbPath: dbPath)
+        waitForRows(history, 50)
+        history.deleteTranscriptions(ids: [history.transcriptions[10].id])
+        waitForRows(history, 99)
+        history.loadNextPage()
+        waitForRows(history, 119)
+        XCTAssertEqual(Set(history.transcriptions.map(\.id)).count, 119)
+        XCTAssertFalse(history.hasMorePages)
+    }
 }

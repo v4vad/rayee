@@ -8,6 +8,7 @@ final class AudioRecorderTests: XCTestCase {
     private final class FakeMicrophones: MicrophoneSource, OpenMicrophone {
         let queue = DispatchQueue(label: "test.microphone")
         var isPrepared = false
+        var name: String? = "Desk Mic"
         var error: Error?
         private(set) var opened: [String] = []
         private(set) var stops = 0
@@ -73,6 +74,15 @@ final class AudioRecorderTests: XCTestCase {
         settle()
         XCTAssertEqual(signals, 1)
         recorder.cancelRecording()
+    }
+
+    func testTheMicrophoneInUseIsKnownOnceItIsOpen() {
+        makeRecorder()
+        XCTAssertNil(recorder.microphoneName)
+        start()
+        XCTAssertEqual(recorder.microphoneName, "Desk Mic")
+        recorder.stopRecording()
+        XCTAssertEqual(recorder.microphoneName, "Desk Mic", "still known when the recording is over")
     }
 
     func testWithNoisyRoomTheSignalWaitsForTheMeasurement() {

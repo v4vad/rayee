@@ -15,8 +15,13 @@ import Combine
 
 /// Result of a transcription attempt
 enum TranscriptionResult {
-    case success(text: String, didPaste: Bool)  // didPaste indicates if text was pasted
-    case cancelled           // Recording stopped with no speech
+    /// The text is ready and about to be pasted. `.success` follows
+    case delivering
+    /// didPaste is false when the text still has to reach the user some other way.
+    /// isLatest is false when the next recording has started since
+    case success(text: String, didPaste: Bool, isLatest: Bool)
+    /// No speech, or the speech model found no words in it
+    case nothingHeard(microphone: String?)
     case error(message: String, action: RecorderErrorAction?)
 }
 
@@ -76,6 +81,9 @@ class TranscriptionCoordinator: ObservableObject {
     private var choice = SpeechModelChoice.apple
     private var language = LivePreviewLanguages.defaultIdentifier
 
+    /// Counts recordings, to tell whether another one started while a text was being pasted
+    private var recordingNumber = 0
+
     /// Whether to auto-paste after current transcription
     private var pendingAutoPaste = false
 
@@ -107,8 +115,8 @@ class TranscriptionCoordinator: ObservableObject {
         self.audioFeedback = audioFeedback
         self.pasteManager = pasteManager
         // No wait before pasting: the recorder never takes focus away from the user's app
-        self.deliveryLine = DeliveryLine(paste: { text in
-            await pasteManager.paste(text)
+        self.deliveryLine = DeliveryLine(paste: { text, done in
+            await pasteManager.paste(text, done: done)
         })
     }
 
@@ -173,6 +181,7 @@ class TranscriptionCoordinator: ObservableObject {
 
         // This opens the recorder. The start sound and the red dot wait until the microphone hears something.
         isRecording = true
+        recordingNumber += 1
 
         // Create recorder with user's settings
         let recorder = AudioRecorder(
@@ -226,6 +235,7 @@ class TranscriptionCoordinator: ObservableObject {
 
     /// Handle when recording finishes
     private func handleRecordingComplete(_ result: Result<RecordingResult, AudioRecorderError>) {
+        let microphone = audioRecorder?.microphoneName
         audioRecorder = nil
         isRecording = false
         let live = liveTranscriber
@@ -234,7 +244,7 @@ class TranscriptionCoordinator: ObservableObject {
         switch result {
         case .success(let recordingResult):
             AppLogger.log("Recording complete: \(String(format: "%.1f", recordingResult.duration))s", category: "transcription")
-            transcribeRecording(recordingResult, live: live)
+            transcribeRecording(recordingResult, live: live, microphone: microphone)
 
         case .failure(let error):
             live?.stop()
@@ -246,13 +256,18 @@ class TranscriptionCoordinator: ObservableObject {
             }
             if case .noAudioRecorded = error {
                 AppLogger.log("Recording ended with no speech detected", category: "transcription")
-                audioFeedback.playStopSound()
-                onTranscriptionComplete?(.cancelled)
+                handleNothingHeard(microphone: microphone)
             } else {
                 AppLogger.log("Recording failed: \(error.localizedDescription)", category: "transcription")
                 handleRecordingError(error)
             }
         }
+    }
+
+    /// Tell the user no words came out, and which microphone was listening
+    private func handleNothingHeard(microphone: String?) {
+        audioFeedback.playErrorSound()
+        onTranscriptionComplete?(.nothingHeard(microphone: microphone))
     }
 
     /// Handle recording errors
@@ -266,7 +281,7 @@ class TranscriptionCoordinator: ObservableObject {
     }
 
     /// Turn the recording into text with the chosen speech model, or Apple's if that one can't
-    private func transcribeRecording(_ result: RecordingResult, live: LiveTranscriber?) {
+    private func transcribeRecording(_ result: RecordingResult, live: LiveTranscriber?, microphone: String?) {
         isTranscribing = true
         let language = language
         let vocabulary = settings.vocabularyList
@@ -284,7 +299,8 @@ class TranscriptionCoordinator: ObservableObject {
             defer { live?.stop() }
             do {
                 let heard = try await transcription.run()
-                self.handleTranscriptionSuccess(TranscriptTidy.tidy(heard.text), model: heard.model)
+                self.handleTranscriptionSuccess(
+                    TranscriptTidy.tidy(heard.text), model: heard.model, microphone: microphone)
             } catch {
                 self.handleTranscriptionError(error)
             }
@@ -292,28 +308,33 @@ class TranscriptionCoordinator: ObservableObject {
     }
 
     /// Handle successful transcription
-    private func handleTranscriptionSuccess(_ text: String, model: String) {
+    private func handleTranscriptionSuccess(_ text: String, model: String, microphone: String?) {
         isTranscribing = false
         AppLogger.log("Transcription succeeded: \(text.count) characters", category: "transcription")
-        audioFeedback.playStopSound()
-
-        if !text.isEmpty {
-            historyManager.saveTranscription(
-                text: text,
-                model: model
-            )
+        guard !text.isEmpty else {
+            handleNothingHeard(microphone: microphone)
+            return
         }
+        audioFeedback.playStopSound()
+        historyManager.saveTranscription(text: text, model: model)
 
-        // Determine if we should and can paste
-        let didPaste = RecorderRules.canPaste(
+        guard RecorderRules.canPaste(
             requested: pendingAutoPaste,
             enabled: settings.autoPasteEnabled,
             text: text,
-            hasTarget: PasteTargetDetector.hasValidPasteTarget(),
             hasAccessibility: pasteManager.hasAccessibilityPermission())
-        if didPaste { deliveryLine.add(text) }
-
-        onTranscriptionComplete?(.success(text: text, didPaste: didPaste))
+        else {
+            onTranscriptionComplete?(.success(text: text, didPaste: false, isLatest: true))
+            return
+        }
+        // The next recording may start while this one is being pasted
+        onTranscriptionComplete?(.delivering)
+        let number = recordingNumber
+        deliveryLine.add(text) { [weak self] didPaste in
+            guard let self else { return }
+            self.onTranscriptionComplete?(
+                .success(text: text, didPaste: didPaste, isLatest: number == self.recordingNumber))
+        }
     }
 
     /// Handle transcription errors

@@ -29,6 +29,8 @@ enum RecorderPhase: Equatable {
     case listening
     case transcribing
     case pasted
+    /// The recording ended without any words
+    case nothingHeard(microphone: String?)
     /// Nowhere to paste: show the text with a Copy button
     case result(text: String)
     case error(message: String, action: RecorderErrorAction?)
@@ -37,6 +39,7 @@ enum RecorderPhase: Equatable {
     var autoDismissDelay: TimeInterval? {
         switch self {
         case .pasted: return 0.8
+        case .nothingHeard: return 3
         case .result: return 20
         case .error: return 8
         case .hidden, .listening, .transcribing: return nil
@@ -105,6 +108,8 @@ enum RecorderLayout {
             return compactHeight + lineHeight * CGFloat(Swift.min(liveLines, maxLiveLines)) + liveTextPadding
         case .listening, .transcribing, .pasted:
             return compactHeight
+        case .nothingHeard(let microphone):
+            return compactHeight + (microphone == nil ? 0 : lineHeight)
         case .result(let text):
             return textWithButtons + lineHeight * CGFloat(estimatedLines(text, max: maxResultLines))
         case .error(let message, let action):
@@ -124,7 +129,7 @@ enum RecorderRules {
     static func escape(in phase: RecorderPhase) -> RecorderCommand {
         switch phase {
         case .listening: return .cancelRecording
-        case .result, .error: return .dismiss
+        case .nothingHeard, .result, .error: return .dismiss
         case .hidden, .transcribing, .pasted: return .none
         }
     }
@@ -136,15 +141,20 @@ enum RecorderRules {
         }
     }
 
-    /// What to show once the transcript is ready.
-    static func afterTranscription(text: String, didPaste: Bool) -> RecorderPhase {
-        if text.isEmpty { return .hidden }
-        return didPaste ? .pasted : .result(text: text)
+    /// What to show once a dictation has been pasted, or couldn't be.
+    static func afterDelivery(text: String, didPaste: Bool) -> RecorderPhase {
+        didPaste ? .pasted : .result(text: text)
     }
 
-    /// Paste only when the user asked (hotkey or menu), the setting is on, there's text,
-    /// an app that can take it, and permission to send ⌘V.
-    static func canPaste(requested: Bool, enabled: Bool, text: String, hasTarget: Bool, hasAccessibility: Bool) -> Bool {
-        requested && enabled && !text.isEmpty && hasTarget && hasAccessibility
+    /// What to show when a recording ended without any words.
+    static func afterNothingHeard(microphone: String?) -> RecorderPhase {
+        let name = microphone?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return .nothingHeard(microphone: name.isEmpty ? nil : name)
+    }
+
+    /// Try to paste only when the user asked (hotkey or menu), the setting is on, there's text,
+    /// and permission to send ⌘V. Whether an app can take it is checked just before pasting.
+    static func canPaste(requested: Bool, enabled: Bool, text: String, hasAccessibility: Bool) -> Bool {
+        requested && enabled && !text.isEmpty && hasAccessibility
     }
 }

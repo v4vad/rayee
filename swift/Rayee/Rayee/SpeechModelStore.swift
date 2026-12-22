@@ -15,7 +15,13 @@ struct SpeechModelInfo: Identifiable, Equatable {
             : "\(sizeMB) MB"
     }
 
-    var locationText: String { status == .ready ? "On this Mac" : "Needs downloading" }
+    var locationText: String {
+        switch status {
+        case .ready: return "On this Mac"
+        case .downloading: return "Downloading"
+        case .notDownloaded, .error: return "Needs downloading"
+        }
+    }
 }
 
 enum SpeechModelStatus: Equatable {
@@ -36,12 +42,19 @@ class SpeechModelStore: ObservableObject {
     /// 0 to 1 for each model being downloaded
     @Published private(set) var downloadProgress: [String: Double] = [:]
 
-    private let files = SpeechModelFiles(root: Config.modelsRoot)
+    private let files: SpeechModelFiles
+    private let fetch: Fetch
     private var downloads: [String: Task<Void, Error>] = [:]
     /// Hugging Face's list, asked for once per launch
     private var latestOffered: [String]?
 
-    private init() {
+    typealias Fetch = (_ model: String, _ files: SpeechModelFiles, _ repairing: Bool,
+                       _ progress: @escaping @Sendable (Double) -> Void) async throws -> Void
+
+    init(files: SpeechModelFiles = SpeechModelFiles(root: Config.modelsRoot),
+         fetch: @escaping Fetch = { try await SpeechModelLibrary.download($0, into: $1, repairing: $2, progress: $3) }) {
+        self.files = files
+        self.fetch = fetch
         selectedModelName = SettingsManager.shared.selectedSpeechModel
     }
 
@@ -78,12 +91,22 @@ class SpeechModelStore: ObservableObject {
     /// every file and downloads damaged ones again. Asking twice for one model shares a single download;
     /// cancelling the caller's task stops it (what's already here is kept, and used next time).
     func download(_ name: String, repairing: Bool) async throws {
+        // One that was just cancelled may still be stopping: don't join it, start over after it
+        while let old = downloads[name], old.isCancelled { _ = await old.result }
         let task = downloads[name] ?? startDownload(name, repairing: repairing)
         try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             task.cancel()
         }
+    }
+
+    /// Stops a download. What's already here is kept, and used next time.
+    func cancelDownload(_ name: String) {
+        guard let task = downloads[name] else { return }
+        task.cancel()
+        downloadProgress.removeValue(forKey: name)
+        updateStatus(name, .notDownloaded)
     }
 
     private func startDownload(_ name: String, repairing: Bool) -> Task<Void, Error> {
@@ -96,7 +119,7 @@ class SpeechModelStore: ObservableObject {
                 downloadProgress.removeValue(forKey: name)
             }
             do {
-                try await SpeechModelLibrary.download(name, into: files, repairing: repairing) { [weak self] fraction in
+                try await fetch(name, files, repairing) { [weak self] fraction in
                     Task { @MainActor in self?.showProgress(name, fraction) }
                 }
                 guard files.isComplete(name) else { throw SpeechModelError.downloadIncomplete }
@@ -112,7 +135,7 @@ class SpeechModelStore: ObservableObject {
 
     private func showProgress(_ name: String, _ fraction: Double) {
         // Progress can arrive after the download ended; that must not bring the bar back
-        guard downloads[name] != nil else { return }
+        guard let task = downloads[name], !task.isCancelled else { return }
         // Only publish when the whole-number percent moves, to avoid needless redraws
         guard Self.progressChanged(from: downloadProgress[name], to: fraction) else { return }
         downloadProgress[name] = fraction
@@ -147,7 +170,7 @@ class SpeechModelStore: ObservableObject {
             }
             updateStatus(name, .notDownloaded)
         } catch {
-            errorMessage = "Failed to delete model: \(error.localizedDescription)"
+            errorMessage = "Couldn't delete \(SpeechModelCatalog.name(for: name)): \(error.localizedDescription)"
         }
     }
 

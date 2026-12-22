@@ -16,6 +16,10 @@ struct ModelsSettingsTab: View {
 
     var body: some View {
         modelListView
+            // Never hide the model in use
+            .onChange(of: modelManager.selectedModelName, initial: true) { _, inUse in
+                if !isInShortList(inUse) { showAll = true }
+            }
             .task {
                 await languages.check(settings.livePreviewLanguage)
                 await modelManager.refreshModels()
@@ -24,32 +28,29 @@ struct ModelsSettingsTab: View {
 
     // MARK: - Model List
 
-    private var featuredModels: [SpeechModelInfo] {
-        let names = SpeechModelCatalog.featured(
-            bestWhisper: WhisperModelCatalog.best,
-            selected: modelManager.selectedModelName,
-            available: modelManager.models.map(\.id))
-        return names.compactMap { name in modelManager.models.first { $0.id == name } }
-    }
+    private let shortList = SpeechModelCatalog.shortList(bestWhisper: WhisperModelCatalog.best)
 
-    private var otherModels: [SpeechModelInfo] {
-        let featured = Set(featuredModels.map(\.id))
-        return modelManager.models.filter { !featured.contains($0.id) }
-    }
+    private func isInShortList(_ id: String) -> Bool { shortList.contains { $0.id == id } }
 
     private var modelListView: some View {
         Form {
             Section {
-                appleRow
-                ForEach(featuredModels) { row(for: $0) }
+                ForEach(shortList, id: \.id) { choice in
+                    if choice == .apple {
+                        appleRow
+                    } else if let model = modelManager.models.first(where: { $0.id == choice.id }) {
+                        row(for: model)
+                    }
+                }
             } footer: {
-                Text("Turns your voice into text, on this Mac. Bigger Whisper models are more accurate but take more space. When one can't run, Apple's writes your words instead. Apple's language is set in Recording.")
+                Text("Turns your voice into text, on this Mac. The model in use keeps working while another one downloads. Only the Whisper models use your Dictionary words; Parakeet and Apple don't. Apple's language is set in Recording.")
             }
 
-            if !otherModels.isEmpty {
+            let others = modelManager.models.filter { !isInShortList($0.id) }
+            if !others.isEmpty {
                 Section {
                     DisclosureGroup("All models", isExpanded: $showAll) {
-                        ForEach(otherModels) { row(for: $0) }
+                        ForEach(others) { row(for: $0, technicalName: $0.id).padding(.vertical, 4) }
                     }
                 }
             }
@@ -75,13 +76,12 @@ struct ModelsSettingsTab: View {
             ?? settings.livePreviewLanguage
         return ModelRow(
             name: "Apple",
-            description: "Built into macOS, light and fast",
-            sizeText: languages.state == .checking
-                ? language : "\(language) · \(languages.state == .ready ? "On this Mac" : "Needs downloading")",
+            description: SpeechModelCatalog.appleDescription,
+            details: ["Stored by macOS", language]
+                + (languages.state == .checking ? [] : [languages.state == .ready ? "On this Mac" : "Needs downloading"]),
             isActive: modelManager.selectedModelName == SpeechModelChoice.appleID,
             status: appleStatus,
-            onUse: { AppState.shared.useAppleSpeech() },
-            onDelete: nil
+            onUse: { AppState.shared.useAppleSpeech() }
         )
     }
 
@@ -98,14 +98,20 @@ struct ModelsSettingsTab: View {
 
     // MARK: - Downloaded models
 
-    private func row(for model: SpeechModelInfo) -> some View {
-        ModelRow(
+    private func row(for model: SpeechModelInfo, technicalName: String? = nil) -> some View {
+        let isActive = modelManager.selectedModelName == model.id
+        return ModelRow(
             name: model.displayName,
+            isRecommended: model.id == SpeechModelCatalog.recommended,
             description: SpeechModelCatalog.description(for: model.id),
-            sizeText: "\(model.formattedSize) · \(model.locationText)",
-            isActive: modelManager.selectedModelName == model.id,
+            details: [model.formattedSize, model.locationText]
+                + (SpeechModelCatalog.usesDictionary(.downloaded(model.id)) ? ["Uses Dictionary words"] : []),
+            technicalName: technicalName,
+            isActive: isActive,
             status: rowStatus(model),
             onUse: { handleUse(model) },
+            // The model in use is needed, so its own download can't be stopped
+            onCancel: isActive ? nil : { AppState.shared.cancelSpeechModelDownload(model.id) },
             onDelete: canDelete(model) ? { handleDelete(model) } : nil
         )
     }
@@ -120,8 +126,8 @@ struct ModelsSettingsTab: View {
             return .downloading(progress: fraction * 100)
         case .ready:
             return .ready
-        case .error(let msg):
-            return .error(msg)
+        case .error:
+            return .error("Couldn't download. Check your internet connection and free disk space.")
         }
     }
 

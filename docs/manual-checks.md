@@ -17,15 +17,34 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] While Rayee is idle there's no orange microphone dot in the menu bar, and music on AirPods keeps its full quality.
 - [ ] After sleep, and after switching between AirPods and the built-in microphone: the next dictation works.
 - [ ] Press the hotkey twice quickly, or the hotkey then Esc: the recorder closes and the orange dot goes away.
-- [ ] Press the hotkey, say nothing after the start sound, press it again: nothing is pasted. Try it with the speakers loud.
+- [ ] Press the hotkey, say nothing after the start sound, press it again: nothing is pasted, the error sound plays, and "Didn't hear anything" shows the right microphone for about 3 s. Esc closes it, and the shortcut starts a new recording at once. Try it with the speakers loud.
 - [ ] Say only "yes" right after the start sound: it's pasted.
 - [ ] Noisy room: Rayee still stops by itself after you stop talking.
 - [ ] Dictating into TextEdit shows "Pasted", the shape retracts, and the text is there.
 - [ ] Finder desktop in front: the Copy card appears and Return copies. Pressing the hotkey while the Copy card is open pastes into the previous app, without flicker.
 - [ ] Esc while "Pasted" is showing reaches the app in front.
 - [ ] Two short dictations in quick succession: both are pasted, in the order spoken, and your own clipboard is back afterwards.
-- [ ] Press the hotkey, make a noise without speaking, press it again: the recorder closes, nothing is pasted, and nothing is added to History.
+- [ ] Press the hotkey, make a noise without speaking, press it again: "Didn't hear anything" shows, nothing is pasted, and nothing is added to History.
+- [ ] Esc during a recording: it closes with no message.
 - [ ] Change the hotkey: the new one works, and the recorder and menu show it.
+
+## Where pasting works
+
+Dictate a few words into each. All of these must paste:
+
+- [ ] Notes, Mail, Messages and TextEdit
+- [ ] Safari and Chrome: the address bar, a search box, Gmail and Google Docs
+- [ ] Slack, VS Code or another Electron app
+- [ ] Terminal and any other terminal you use
+- [ ] A cell in Numbers or Excel that's selected but not opened
+- [ ] A password field
+- [ ] Finder: while renaming a file (in a window and on the desktop), and in its search field
+- [ ] Spotlight (⌘Space), opened over Finder
+
+These must show the Copy card:
+
+- [ ] Finder with a file selected, and the desktop
+- [ ] Switching from a text field to Finder right after stopping the recording
 
 ## Live preview
 
@@ -40,6 +59,8 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 
 - [ ] Settings → Speech Model → Parakeet → Download & Use: progress shows, the old model keeps working meanwhile, then Parakeet is "In Use". Dictate: History says "Parakeet".
 - [ ] Leave Rayee alone for 20 minutes, then dictate one short sentence: it's pasted within a second or so of stopping. Activity Monitor shows Rayee's memory low before it. The menu showed no warning.
+- [ ] Download a model and press Cancel, then once more with Wi-Fi off: the model you had stays In Use and still works. Then download it fully: it switches by itself.
+- [ ] Delete a model that isn't in use, then download it again.
 - [ ] New install (or a fresh user account): setup downloads Parakeet with a progress bar.
 - [ ] Settings → About: the Parakeet credit's links and "Show Licenses" open.
 - [ ] Settings → Speech Model → Apple → Use: dictate, and the last words are there. History says "Apple". Do it once with live words off.
@@ -56,4 +77,8 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 ## Settings
 
 - [ ] Sidebar: selecting items works and the window sizes sensibly. Opening a menu link while Settings is already open goes to the right page.
-- [ ] History: the search field and filters show inside Settings. An old dictation that Smart Dictation changed still offers "Show original".
+- [ ] Menu: "Copy Last Dictation" shows the first words of your newest dictation, also right after restarting Rayee, and ⌘V pastes all of it.
+- [ ] History: search works, and scrolling down loads older days. An old dictation that Smart Dictation changed offers "Show original" when opened.
+- [ ] History by keyboard: arrows select, Return opens, ⌘C copies ("Copied" shows), Delete deletes, ⌘Z brings it back. Right-click has Copy and Delete.
+- [ ] History with VoiceOver: each dictation reads its words and time, and offers Copy and Delete as actions.
+- [ ] History → "…" → Clear All History asks first. (Cancel it, unless you mean it.)

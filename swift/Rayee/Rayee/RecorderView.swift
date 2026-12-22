@@ -56,6 +56,8 @@ struct RecorderView: View {
             StatusRow(icon: "waveform", text: "Transcribing").transition(.opacity)
         case .pasted:
             pasted.transition(.opacity)
+        case .nothingHeard(let microphone):
+            nothingHeard(microphone).transition(.opacity)
         case .result(let text):
             result(text).transition(.opacity)
         case .error(let message, let action):
@@ -114,6 +116,22 @@ struct RecorderView: View {
                 .font(.system(size: 13, weight: .medium))
         }
         .foregroundStyle(.white)
+    }
+
+    private func nothingHeard(_ microphone: String?) -> some View {
+        VStack(spacing: 2) {
+            Text("Didn't hear anything")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+            if let microphone {
+                Text("Microphone: \(microphone)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .truncationMode(.middle)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 18)
     }
 
     private func result(_ text: String) -> some View {

@@ -78,8 +78,8 @@ class AppState: ObservableObject {
     /// The speech model in use
     @Published private var speechModel = SpeechModelChoice(id: SettingsManager.shared.selectedSpeechModel)
 
-    /// A model the user picked before it was on this Mac. It becomes the model in use once downloaded
-    private var waitingFor: SpeechModelChoice?
+    /// A model that becomes the one in use once it's downloaded
+    private var pendingSwitch = PendingModelSwitch()
 
     /// The user pressed Try Again; if that fails too, the recorder says so
     private var isTryingAgain = false
@@ -163,7 +163,7 @@ class AppState: ObservableObject {
     /// Switch to another speech model that's already on this Mac
     @MainActor
     func useSpeechModel(_ id: String) {
-        waitingFor = nil
+        pendingSwitch.clear()
         SpeechModelStore.shared.selectModel(id)
         loadSpeechModel()
     }
@@ -172,13 +172,30 @@ class AppState: ObservableObject {
     /// and for good if the download fails.
     @MainActor
     func downloadAndUseSpeechModel(_ id: String) {
-        waitingFor = .downloaded(id)
+        let pick = pendingSwitch.wait(for: .downloaded(id))
         Task { @MainActor in
-            let isHere = (try? await SpeechModelStore.shared.download(id, repairing: false)) != nil
-            guard waitingFor == .downloaded(id) else { return }
-            waitingFor = nil
-            if isHere { useSpeechModel(id) }
+            if (try? await SpeechModelStore.shared.download(id, repairing: false)) != nil {
+                await switchWhenIdle(to: .downloaded(id))
+            } else {
+                pendingSwitch.giveUp(on: .downloaded(id), pick: pick)
+            }
         }
+    }
+
+    /// Stop a download from `downloadAndUseSpeechModel`. The current model stays in use.
+    @MainActor
+    func cancelSpeechModelDownload(_ id: String) {
+        pendingSwitch.giveUp(on: .downloaded(id))
+        SpeechModelStore.shared.cancelDownload(id)
+    }
+
+    /// The model is on this Mac now: use it, unless the user has picked another one since.
+    @MainActor
+    private func switchWhenIdle(to choice: SpeechModelChoice) async {
+        for await status in $status.values where pendingSwitch.choice != choice
+            || pendingSwitch.isReadyToSwitch(to: choice, during: status) { break }
+        guard pendingSwitch.choice == choice else { return }
+        useSpeechModel(choice.id)
     }
 
     /// Switch to Apple's recognizer. If its language is missing, it's downloaded first and
@@ -188,7 +205,7 @@ class AppState: ObservableObject {
         if LivePreviewLanguages.shared.state == .ready {
             useSpeechModel(SpeechModelChoice.appleID)
         } else {
-            waitingFor = .apple
+            pendingSwitch.wait(for: .apple)
             LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
         }
     }
@@ -230,8 +247,8 @@ class AppState: ObservableObject {
 
     private func appleSpeechBecameReady() {
         guard !Config.isRunningTests else { return }
-        if waitingFor == .apple {
-            MainActor.assumeIsolated { useSpeechModel(SpeechModelChoice.appleID) }
+        if pendingSwitch.choice == .apple {
+            Task { @MainActor in await switchWhenIdle(to: .apple) }
         }
         if speechModel == .apple {
             // Keep it loaded, so words come sooner
@@ -259,7 +276,7 @@ class AppState: ObservableObject {
                 .sink { [weak self] state in
                     switch state {
                     case .ready: self?.appleSpeechBecameReady()
-                    case .failed, .unsupported: if self?.waitingFor == .apple { self?.waitingFor = nil }
+                    case .failed, .unsupported: self?.pendingSwitch.giveUp(on: .apple)
                     case .checking, .needsDownload, .downloading: break
                     }
                 }
@@ -359,21 +376,27 @@ class AppState: ObservableObject {
     /// Handle transcription completion results
     private func handleTranscriptionResult(_ result: TranscriptionResult) {
         switch result {
-        case .success(let text, var didPaste):
-            transcribedText = text
+        case .delivering:
+            // The recorder says "Transcribing" until it's known whether the text could be pasted
             status = .ready
 
+        case .success(let text, var didPaste, let isLatest):
+            transcribedText = text
+
             // Onboarding's practice box counts as a paste target
-            if let practiceHandler, !didPaste, !text.isEmpty {
+            if let practiceHandler, !didPaste {
                 practiceHandler(text)
                 didPaste = true
             }
 
-            recorder.show(RecorderRules.afterTranscription(text: text, didPaste: didPaste))
-
-        case .cancelled:
+            // The next recording has the recorder now; this dictation is in History
+            guard isLatest else { return }
             status = .ready
-            recorder.hide()
+            recorder.show(RecorderRules.afterDelivery(text: text, didPaste: didPaste))
+
+        case .nothingHeard(let microphone):
+            status = .ready
+            recorder.show(RecorderRules.afterNothingHeard(microphone: microphone))
 
         case .error(let message, let action):
             errorMessage = message

@@ -82,28 +82,47 @@ final class RecorderStateTests: XCTestCase {
 
     // MARK: - After transcription
 
-    func testAfterTranscription() {
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "", didPaste: false), .hidden)
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: true), .pasted)
-        XCTAssertEqual(RecorderRules.afterTranscription(text: "hi", didPaste: false),
-                       .result(text: "hi"))
+    func testAfterDelivery() {
+        XCTAssertEqual(RecorderRules.afterDelivery(text: "hi", didPaste: true), .pasted)
+        XCTAssertEqual(RecorderRules.afterDelivery(text: "hi", didPaste: false), .result(text: "hi"))
+    }
+
+    // MARK: - Nothing heard
+
+    func testNothingHeardNamesTheMicrophoneOnlyWhenItsKnown() {
+        XCTAssertEqual(RecorderRules.afterNothingHeard(microphone: "Desk Mic "), .nothingHeard(microphone: "Desk Mic"))
+        XCTAssertEqual(RecorderRules.afterNothingHeard(microphone: nil), .nothingHeard(microphone: nil))
+        XCTAssertEqual(RecorderRules.afterNothingHeard(microphone: "  "), .nothingHeard(microphone: nil))
+    }
+
+    func testNothingHeardClosesByItselfOrWithEscAndLeavesTheKeyboardAlone() {
+        let phase = RecorderPhase.nothingHeard(microphone: "Desk Mic")
+        XCTAssertEqual(phase.autoDismissDelay, 3)
+        XCTAssertFalse(phase.hoverPausesDismiss)
+        XCTAssertFalse(phase.takesKeyboardFocus)
+        XCTAssertEqual(RecorderRules.escape(in: phase), .dismiss)
+        XCTAssertEqual(RecorderRules.click(in: phase), RecorderCommand.none)
+    }
+
+    func testNothingHeardHasRoomForTheMicrophone() {
+        XCTAssertEqual(RecorderLayout.bodyHeight(for: .nothingHeard(microphone: "Desk Mic")), 62)
+        XCTAssertEqual(RecorderLayout.bodyHeight(for: .nothingHeard(microphone: nil)), 44)
     }
 
     // MARK: - Paste decision
 
     func testPastesWhenEverythingAllowsIt() {
-        XCTAssertTrue(RecorderRules.canPaste(requested: true, enabled: true, text: "hi", hasTarget: true, hasAccessibility: true))
+        XCTAssertTrue(RecorderRules.canPaste(requested: true, enabled: true, text: "hi", hasAccessibility: true))
     }
 
     func testNoAccessibilityMeansNoPaste() {
         // Review focus 3: without Accessibility the ⌘V never arrives, so "Pasted" would be a lie.
-        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: true, text: "hi", hasTarget: true, hasAccessibility: false))
+        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: true, text: "hi", hasAccessibility: false))
     }
 
     func testOtherReasonsNotToPaste() {
-        XCTAssertFalse(RecorderRules.canPaste(requested: false, enabled: true, text: "hi", hasTarget: true, hasAccessibility: true))
-        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: false, text: "hi", hasTarget: true, hasAccessibility: true))
-        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: true, text: "", hasTarget: true, hasAccessibility: true))
-        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: true, text: "hi", hasTarget: false, hasAccessibility: true))
+        XCTAssertFalse(RecorderRules.canPaste(requested: false, enabled: true, text: "hi", hasAccessibility: true))
+        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: false, text: "hi", hasAccessibility: true))
+        XCTAssertFalse(RecorderRules.canPaste(requested: true, enabled: true, text: "", hasAccessibility: true))
     }
 }

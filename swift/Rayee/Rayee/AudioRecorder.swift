@@ -50,6 +50,10 @@ final class AudioRecorder: @unchecked Sendable {
     private var lastSpeechTime: TimeInterval?
     /// Until when the microphone may pick up Rayee's own start sound
     private var startSoundEnds: TimeInterval = 0
+    private var usedMicrophone: String?
+
+    /// The microphone this recording uses, or nil if it isn't open yet or has no name
+    var microphoneName: String? { lock.withLock { usedMicrophone } }
 
     // Callbacks
     /// The recording is over: with audio, without any, or because the microphone couldn't be started
@@ -156,6 +160,8 @@ final class AudioRecorder: @unchecked Sendable {
                 let opened = try microphones.open(fresh: fresh) { [weak self] in self?.process($0) }
                 microphone = opened.microphone
                 lock.withLock { start.microphoneStarted(at: clock(), wasPrepared: opened.wasPrepared) }
+                let name = opened.microphone.name
+                lock.withLock { usedMicrophone = name }
             } catch {
                 let reason = error as? AudioRecorderError ?? .engineStartFailed(error.localizedDescription)
                 DispatchQueue.main.async { self.fail(reason) }

@@ -2,38 +2,63 @@
 //  ModelRow.swift
 //  Rayee
 //
-//  One speech model as a Settings row: name, description and size, then its action.
+//  One speech model as a Settings row: its name, why to pick it, its size, then its one button.
 //
 
 import SwiftUI
 
-// MARK: - Model Row Status
-
 enum ModelRowStatus: Equatable {
     case notDownloaded
-    case downloading(progress: Double?)  // nil = indeterminate
+    case downloading(progress: Double?)  // Percent; nil = not known
     case ready
     case loading
     case error(String)
 }
 
-// MARK: - Model Row View
-
 struct ModelRow: View {
     let name: String
+    var isRecommended = false
     let description: String
-    let sizeText: String
+    /// Size, whether it's on this Mac, and so on
+    let details: [String]
+    /// The exact model, where several share a plain name
+    var technicalName: String?
     let isActive: Bool
     let status: ModelRowStatus
     let onUse: () -> Void
-    let onDelete: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onDelete: (() -> Void)?
 
     var body: some View {
         LabeledContent {
             statusView
         } label: {
-            Text(name)
-            Text("\(description) · \(sizeText)")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(name)
+                    if isRecommended {
+                        Text("Recommended")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(.quaternary, in: .capsule)
+                    }
+                }
+                Group {
+                    Text(description)
+                    Text(details.joined(separator: " · "))
+                    if let technicalName { Text(technicalName).textSelection(.enabled) }
+                    if case .error(let message) = status {
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -41,23 +66,28 @@ struct ModelRow: View {
     private var statusView: some View {
         switch status {
         case .notDownloaded:
-            Button("Download & Use") { onUse() }
+            useButton("Download & Use")
 
         case .downloading(let progress):
             HStack(spacing: 8) {
-                if let progress = progress {
+                if let progress {
                     ProgressView(value: progress, total: 100)
-                        .frame(width: 80)
+                        .frame(width: 70)
                     Text("\(Int(progress))%")
                         .monospacedDigit()
+                        .foregroundStyle(.secondary)
                         .frame(width: 36, alignment: .trailing)
                 } else {
                     ProgressView()
                         .controlSize(.small)
                     Text("Downloading…")
+                        .foregroundStyle(.secondary)
+                }
+                if let onCancel {
+                    Button("Cancel", action: onCancel)
+                        .accessibilityLabel("Cancel downloading \(name)")
                 }
             }
-            .foregroundStyle(.secondary)
 
         case .ready:
             HStack(spacing: 8) {
@@ -65,14 +95,15 @@ struct ModelRow: View {
                     Label("In Use", systemImage: "checkmark")
                         .foregroundStyle(.secondary)
                 } else {
-                    Button("Use") { onUse() }
+                    useButton("Use")
                 }
-                if let onDelete = onDelete {
-                    Button(role: .destructive) { onDelete() } label: {
+                if let onDelete {
+                    Button(role: .destructive, action: onDelete) {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(.borderless)
-                    .help("Delete this model")
+                    .help("Delete from this Mac")
+                    .accessibilityLabel("Delete \(name) from this Mac")
                 }
             }
 
@@ -80,13 +111,13 @@ struct ModelRow: View {
             ProgressView()
                 .controlSize(.small)
 
-        case .error(let msg):
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .symbolRenderingMode(.multicolor)
-                    .help(msg)
-                Button("Retry") { onUse() }
-            }
+        case .error:
+            useButton("Try Again")
         }
+    }
+
+    private func useButton(_ title: String) -> some View {
+        Button(title, action: onUse)
+            .accessibilityLabel("\(title), \(name)")
     }
 }
