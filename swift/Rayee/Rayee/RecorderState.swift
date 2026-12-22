@@ -12,16 +12,13 @@ import CoreGraphics
 /// The one button an error can offer.
 enum RecorderErrorAction: Equatable {
     case openMicrophoneSettings
+    /// Get the speech model ready again
+    case reloadSpeechModel
 
     var label: String {
         switch self {
         case .openMicrophoneSettings: return "Open Settings"
-        }
-    }
-
-    var settingsURL: URL {
-        switch self {
-        case .openMicrophoneSettings: return SystemSettingsLink.microphone
+        case .reloadSpeechModel: return "Try Again"
         }
     }
 }

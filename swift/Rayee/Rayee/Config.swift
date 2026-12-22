@@ -22,6 +22,10 @@ enum Config {
     /// Kept under ~/.rayee (NOT ~/Documents/huggingface) so models never sync to
     /// iCloud and waste the user's iCloud storage.
     static let whisperKitDownloadBase: URL = {
+        if isRunningTests {
+            // Unit tests must never read or change the user's models
+            return FileManager.default.temporaryDirectory.appendingPathComponent("rayee-tests-models")
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let base = home.appendingPathComponent(".rayee").appendingPathComponent("whisperkit_models")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

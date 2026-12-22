@@ -33,11 +33,13 @@ enum UserFacingError {
                 return "Rayee didn't hear anything. Check your microphone and try again."
             }
         }
-        if let whisperError = error as? WhisperKitError, case .modelNotLoaded = whisperError {
-            return "The speech model is still loading. Try again in a few seconds."
-        }
-        if error is SpeechUnavailableError {
-            return "Apple's speech files for your language aren't ready on this Mac. Open Settings → Speech Model to download them."
+        if let unavailable = error as? SpeechUnavailableError {
+            switch unavailable {
+            case .apple:
+                return "Rayee couldn't write that down. Apple's speech files for your language aren't ready on this Mac."
+            case .whisperAndApple:
+                return "Rayee couldn't write that down. Your speech model isn't ready, and Apple's isn't on this Mac to fill in."
+            }
         }
         return "Transcription failed: \(error.localizedDescription)"
     }
@@ -47,6 +49,7 @@ enum UserFacingError {
         if let recorderError = error as? AudioRecorderError, case .noMicrophonePermission = recorderError {
             return .openMicrophoneSettings
         }
+        if error is SpeechUnavailableError { return .reloadSpeechModel }
         return nil
     }
 }
@@ -250,7 +253,7 @@ class TranscriptionCoordinator: ObservableObject {
             message: UserFacingError.message(for: error), action: UserFacingError.action(for: error)))
     }
 
-    /// Turn the recording into text with the chosen speech model
+    /// Turn the recording into text with the chosen speech model, or Apple's if that one can't
     private func transcribeRecording(_ result: RecordingResult, live: LiveTranscriber?) {
         isTranscribing = true
         let language = language
@@ -266,7 +269,7 @@ class TranscriptionCoordinator: ObservableObject {
             })
 
         Task { @MainActor in
-            // Whisper's text is in: drop the preview without waiting for it
+            // Once Whisper's text is in, drop the preview without waiting for it
             defer { live?.stop() }
             do {
                 let heard = try await transcription.run()

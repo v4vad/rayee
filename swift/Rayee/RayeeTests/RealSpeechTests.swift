@@ -172,4 +172,33 @@ final class RealSpeechTests: XCTestCase {
         try report("Apple, recorded audio, \(Date().timeIntervalSince(start)) s: \(text)")
         XCTAssertTrue(text.lowercased().contains("purple elephant"), text)
     }
+
+    /// Dictations made before Whisper is loaded, while it loads, and once it's there.
+    @MainActor
+    func testAppleFillsInUntilWhisperIsLoaded() async throws {
+        let files = SpeechModelFiles(base: try folder().appendingPathComponent("models"))
+        let manager = WhisperKitManager(files: files) { _, _ in XCTFail("nothing to download") }
+        let samples = try speech()
+        let language = language
+        func dictate() async throws -> SpeechText {
+            try await DictationTranscription(
+                choice: .whisper(model),
+                whisper: { try await manager.transcribe(audioBuffer: samples, vocabulary: []) },
+                appleLive: nil,
+                appleRecorded: { try await LiveTranscriber.transcribe(samples, languageIdentifier: language) }
+            ).run()
+        }
+        let before = try await dictate()
+        let loading = Task { await manager.loadModel(model) }
+        while !manager.isLoading { await Task.yield() }
+        let during = try await dictate()
+        XCTAssertTrue(manager.isLoading, "Whisper loaded too fast for this test to mean anything")
+        await loading.value
+        let after = try await dictate()
+        for (name, heard) in [("not loaded", before), ("loading", during), ("loaded", after)] {
+            try report("Whisper \(name): written by \(heard.model): \(heard.text)")
+            XCTAssertTrue(heard.text.lowercased().contains("purple elephant"), heard.text)
+        }
+        XCTAssertEqual([before.model, during.model, after.model], ["apple", "apple", model])
+    }
 }

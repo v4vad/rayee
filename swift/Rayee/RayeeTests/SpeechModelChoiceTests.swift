@@ -38,6 +38,19 @@ final class SpeechModelChoiceTests: XCTestCase {
         }
     }
 
+    func testTryAgainFailsOnlyWhenNothingIsReadyOrOnItsWay() {
+        let down = SpeechModelReadiness(isReady: false, isLoading: false)
+        let loading = SpeechModelReadiness(isReady: false, isLoading: true)
+        let ready = SpeechModelReadiness(isReady: true, isLoading: false)
+        XCTAssertEqual(TryAgainResult(ready, apple: .needsDownload), .worked)
+        XCTAssertEqual(TryAgainResult(down, apple: .ready), .worked)
+        XCTAssertEqual(TryAgainResult(loading, apple: .failed("x")), .stillWorking)
+        XCTAssertEqual(TryAgainResult(down, apple: .downloading(0.2)), .stillWorking)
+        XCTAssertEqual(TryAgainResult(down, apple: .checking), .stillWorking)
+        XCTAssertEqual(TryAgainResult(down, apple: .failed("x")), .failed)
+        XCTAssertEqual(TryAgainResult(down, apple: .unsupported), .failed)
+    }
+
     // MARK: - What Apple does while recording
 
     func testAppleListensWhenItWritesTheTextEvenWithLiveWordsOff() {
@@ -61,7 +74,7 @@ final class SpeechModelChoiceTests: XCTestCase {
 
     /// Runs one dictation with made-up models. Returns the text and the models that were asked, in order.
     private func dictate(_ choice: SpeechModelChoice, whisper: String? = nil, live: AppleSpeechResult? = nil,
-                         recorded: Recorded = .fails) async -> (heard: SpeechText?, asked: [String]) {
+                         recorded: Recorded = .fails) async -> (heard: SpeechText?, asked: [String], error: SpeechUnavailableError?) {
         var asked: [String] = []
         let transcription = DictationTranscription(
             choice: choice,
@@ -76,8 +89,11 @@ final class SpeechModelChoiceTests: XCTestCase {
                 guard case .text(let text) = recorded else { throw Broken() }
                 return text
             })
-        let heard = try? await transcription.run()
-        return (heard, asked)
+        do {
+            return (try await transcription.run(), asked, nil)
+        } catch {
+            return (nil, asked, error as? SpeechUnavailableError)
+        }
     }
 
     func testWithAppleChosenItsLiveTextWinsAndWhisperIsNeverAsked() async {
@@ -106,6 +122,49 @@ final class SpeechModelChoiceTests: XCTestCase {
     func testAppleWithoutItsLanguageIsAnError() async {
         let result = await dictate(.apple, live: .partial(""), recorded: .fails)
         XCTAssertNil(result.heard)
+        XCTAssertEqual(result.error, .apple)
+    }
+
+    // MARK: - Fallback when a Whisper model is chosen
+
+    func testIfWhisperCannotWorkTheWordsAppleAlreadyHeardAreUsed() async {
+        // Not loaded, still loading, failed to load and failed on this recording all end up here as an error
+        let result = await dictate(whisper, whisper: nil, live: .complete("hello"), recorded: .text("again"))
+        XCTAssertEqual(result.heard, SpeechText(text: "hello", model: "apple"))
+        XCTAssertEqual(result.asked, ["whisper", "live"], "the recording must not be recognized a second time")
+    }
+
+    func testWithLiveWordsOffAppleReadsTheRecording() async {
+        let result = await dictate(whisper, whisper: nil, live: nil, recorded: .text("hello"))
+        XCTAssertEqual(result.heard, SpeechText(text: "hello", model: "apple"))
+        XCTAssertEqual(result.asked, ["whisper", "recorded"])
+    }
+
+    func testAnEmptyWhisperResultMeansNothingWasSaid() async {
+        let result = await dictate(whisper, whisper: "", live: .complete("noise"), recorded: .text("noise"))
+        XCTAssertEqual(result.heard, SpeechText(text: "", model: "openai_whisper-small"))
+        XCTAssertEqual(result.asked, ["whisper"])
+    }
+
+    func testIfNeitherCanWorkTheErrorSaysSo() async {
+        let result = await dictate(whisper, whisper: nil, live: .partial(""), recorded: .fails)
+        XCTAssertNil(result.heard)
+        XCTAssertEqual(result.error, .whisperAndApple)
+    }
+
+    // MARK: - The shortcut
+
+    func testTheShortcutIgnoresOnlyAKeyPressWhileTranscribing() {
+        XCTAssertEqual(AppStatus.ready.hotkeyAction, .start)
+        XCTAssertEqual(AppStatus.error.hotkeyAction, .start)
+        XCTAssertEqual(AppStatus.recording.hotkeyAction, .stop)
+        XCTAssertEqual(AppStatus.transcribing.hotkeyAction, .ignore)
+    }
+
+    func testALoadingModelShowsInTheMenuBarOnlyWhenIdle() {
+        XCTAssertEqual(AppStatus.ready.menuBarIcon(isSpeechModelLoading: true), "arrow.down.circle")
+        XCTAssertEqual(AppStatus.ready.menuBarIcon(isSpeechModelLoading: false), "waveform")
+        XCTAssertEqual(AppStatus.recording.menuBarIcon(isSpeechModelLoading: true), "waveform.circle.fill")
     }
 
     func testWhisperTextWinsOverThePreview() async {

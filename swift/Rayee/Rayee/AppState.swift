@@ -14,11 +14,33 @@ import Combine
 
 // What the app is currently doing
 enum AppStatus: String {
-    case loadingModels = "Loading AI models..."
     case ready = "Ready"
     case recording = "Listening..."
     case transcribing = "Transcribing..."
     case error = "Error"
+
+    /// What the shortcut does now. A speech model that is loading or failed doesn't matter:
+    /// recording starts at once, and Apple's recognizer fills in.
+    var hotkeyAction: HotkeyAction {
+        switch self {
+        case .ready, .error: return .start
+        case .recording: return .stop
+        case .transcribing: return .ignore
+        }
+    }
+
+    func menuBarIcon(isSpeechModelLoading: Bool) -> String {
+        switch self {
+        case .ready: return isSpeechModelLoading ? "arrow.down.circle" : "waveform"
+        case .recording: return "waveform.circle.fill"
+        case .transcribing: return "text.bubble"
+        case .error: return "exclamationmark.triangle"
+        }
+    }
+}
+
+enum HotkeyAction {
+    case start, stop, ignore
 }
 
 /// Main state container - all UI components read from this
@@ -59,6 +81,9 @@ class AppState: ObservableObject {
     /// The user picked Apple while its language was still missing; it becomes the model in use once downloaded
     private var waitingForApple = false
 
+    /// The user pressed Try Again; if that fails too, the recorder says so
+    private var isTryingAgain = false
+
     // MARK: - Dependencies
 
     /// Handles recording → transcription → paste flow
@@ -96,7 +121,7 @@ class AppState: ObservableObject {
     /// Start recording and transcription
     /// When autoPaste is true (and settings allow), text is pasted where cursor is
     func startTranscription(autoPaste: Bool = false) {
-        guard status == .ready || status == .error else { return }
+        guard status.hotkeyAction == .start else { return }
         errorMessage = nil
         transcriptionCoordinator.startTranscription(autoPaste: autoPaste)
     }
@@ -118,9 +143,20 @@ class AppState: ObservableObject {
                 WhisperKitManager.shared.unload()
                 LivePreviewLanguages.shared.choose(language)
             case .whisper(let name):
+                // Apple's recognizer fills in while Whisper loads. This only looks; it never downloads.
+                Task { await LivePreviewLanguages.shared.check(language) }
                 await WhisperKitManager.shared.loadModel(name)
             }
         }
+    }
+
+    /// The recorder's Try Again: load the speech model afresh, and get Apple's files if they're missing.
+    @MainActor
+    private func tryAgain() {
+        if WhisperKitManager.shared.isLoaded { WhisperKitManager.shared.unload() }
+        LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
+        loadSpeechModel()
+        isTryingAgain = true   // Last, so the state before the new attempt isn't taken for its result
     }
 
     /// Switch to another speech model that's already on this Mac
@@ -157,24 +193,24 @@ class AppState: ObservableObject {
 
     /// Icon to show in the menu bar
     var menuBarIcon: String {
-        switch status {
-        case .loadingModels: return "arrow.down.circle"
-        case .ready: return "waveform"
-        case .recording: return "waveform.circle.fill"
-        case .transcribing: return "text.bubble"
-        case .error: return "exclamationmark.triangle"
-        }
+        status.menuBarIcon(isSpeechModelLoading: isSpeechModelLoading)
     }
 
     // MARK: - Private Methods
 
-    private func speechModelChanged(_ readiness: SpeechModelReadiness) {
-        isSpeechModelReady = readiness.isReady
-        isSpeechModelLoading = readiness.isLoading
-        if readiness.isLoading {
-            if status != .recording && status != .transcribing { status = .loadingModels }
-        } else if readiness.isReady && status == .loadingModels {
-            status = .ready
+    private func speechModelChanged(_ readiness: SpeechModelReadiness, apple: AppleLanguageState) {
+        if isSpeechModelReady != readiness.isReady { isSpeechModelReady = readiness.isReady }
+        if isSpeechModelLoading != readiness.isLoading { isSpeechModelLoading = readiness.isLoading }
+        lastActivity = Date()   // Don't restart for an update while a model is on its way
+
+        guard isTryingAgain else { return }
+        let result = TryAgainResult(readiness, apple: apple)
+        guard result != .stillWorking else { return }
+        isTryingAgain = false
+        if result == .failed && !isBusy {
+            let error: SpeechUnavailableError = speechModel == .apple ? .apple : .whisperAndApple
+            handleTranscriptionResult(.error(
+                message: UserFacingError.message(for: error), action: UserFacingError.action(for: error)))
         }
     }
 
@@ -199,16 +235,21 @@ class AppState: ObservableObject {
             let whisper = WhisperKitManager.shared
             let languages = LivePreviewLanguages.shared
             Publishers.CombineLatest4(whisper.$isLoaded, whisper.$isLoading, languages.$state, self.$speechModel)
-                .map { SpeechModelReadiness(choice: $3, whisperLoaded: $0, whisperLoading: $1, apple: $2) }
-                .removeDuplicates()
-                .sink { [weak self] in self?.speechModelChanged($0) }
+                .map { (SpeechModelReadiness(choice: $3, whisperLoaded: $0, whisperLoading: $1, apple: $2), $2) }
+                .removeDuplicates(by: ==)
+                .sink { [weak self] in self?.speechModelChanged($0, apple: $1) }
                 .store(in: &self.cancellables)
 
             languages.$state
                 .removeDuplicates()
-                .filter { $0 == .ready }
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in self?.appleSpeechBecameReady() }
+                .sink { [weak self] state in
+                    switch state {
+                    case .ready: self?.appleSpeechBecameReady()
+                    case .failed, .unsupported: self?.waitingForApple = false
+                    case .checking, .needsDownload, .downloading: break
+                    }
+                }
                 .store(in: &self.cancellables)
         }
 
@@ -269,8 +310,14 @@ class AppState: ObservableObject {
             self?.copyToClipboard(text)
         }
         recorder.onErrorAction = { [weak self] action in
-            SystemSettingsLink.open(action.settingsURL)
             self?.recorder.hide()
+            switch action {
+            case .openMicrophoneSettings:
+                SystemSettingsLink.open(SystemSettingsLink.microphone)
+            case .reloadSpeechModel:
+                self?.status = .ready
+                MainActor.assumeIsolated { self?.tryAgain() }
+            }
         }
     }
 
@@ -309,14 +356,10 @@ class AppState: ObservableObject {
             guard let self = self else { return }
             AppLogger.log("Hotkey pressed! Current status: \(self.status.rawValue)", category: "hotkey")
 
-            if self.status == .recording {
-                // Already recording - stop and transcribe
-                self.transcriptionCoordinator.stopRecording()
-            } else if self.status == .ready || self.status == .error {
-                // Not recording - start transcription
-                self.startTranscription(autoPaste: true)
-            } else {
-                AppLogger.log("Hotkey ignored - status is \(self.status.rawValue)", category: "hotkey")
+            switch self.status.hotkeyAction {
+            case .stop: self.transcriptionCoordinator.stopRecording()
+            case .start: self.startTranscription(autoPaste: true)
+            case .ignore: AppLogger.log("Hotkey ignored - status is \(self.status.rawValue)", category: "hotkey")
             }
         }
 

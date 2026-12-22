@@ -51,7 +51,7 @@ enum SystemProblem: String, Identifiable, Equatable {
     var detail: String? {
         switch self {
         case .microphoneOff: return "Rayee can't hear you."
-        case .speechModelNotLoaded: return "Rayee can't turn speech into text yet."
+        case .speechModelNotLoaded: return "Until it is, Apple's recognizer writes your words if it's on this Mac."
         case .accessibilityOff: return "Turn on Rayee in Privacy & Security so it can paste and hear your shortcut."
         case .speechModelLoading: return nil
         }

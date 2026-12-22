@@ -43,7 +43,7 @@ struct ModelsSettingsTab: View {
                 appleRow
                 ForEach(featuredModels) { row(for: $0) }
             } footer: {
-                Text("Turns your voice into text, on this Mac. Bigger Whisper models are more accurate but take more space. Apple's language is set in Recording.")
+                Text("Turns your voice into text, on this Mac. Bigger Whisper models are more accurate but take more space. When one can't run, Apple's writes your words instead. Apple's language is set in Recording.")
             }
 
             if !otherModels.isEmpty {
@@ -76,7 +76,8 @@ struct ModelsSettingsTab: View {
         return ModelRow(
             name: "Apple",
             description: "Built into macOS, light and fast",
-            sizeText: "\(language) · \(languages.state == .ready ? "On this Mac" : "Needs downloading")",
+            sizeText: languages.state == .checking
+                ? language : "\(language) · \(languages.state == .ready ? "On this Mac" : "Needs downloading")",
             isActive: modelManager.selectedModelName == SpeechModelChoice.appleID,
             status: appleStatus,
             onUse: { AppState.shared.useAppleSpeech() },

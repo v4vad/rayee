@@ -110,6 +110,7 @@ struct OnboardingView: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject private var settings = SettingsManager.shared
     @ObservedObject private var status = SystemStatusMonitor.shared
+    @ObservedObject private var languages = LivePreviewLanguages.shared
     @StateObject private var model = OnboardingModel()
     @Environment(\.dismiss) private var dismiss
 
@@ -194,6 +195,8 @@ struct OnboardingView: View {
         if old == .microphone { model.micPreview.stop() }
         if old == .tryIt { model.endPractice() }
         if new == .microphone { model.micPreview.start() }
+        // Apple's files too, even when a Whisper model is chosen: Apple's fills in when that one can't run
+        if new == .speechModel { languages.choose(settings.livePreviewLanguage) }
         if new == .tryIt { model.beginPractice() }
     }
 
@@ -289,6 +292,32 @@ struct OnboardingView: View {
                 Button("Download") { appState.loadSpeechModel() }
                     .controlSize(.large)
             }
+            appleFiles
+        }
+    }
+
+    @ViewBuilder
+    private var appleFiles: some View {
+        switch languages.state {
+        case .downloading(let fraction):
+            VStack(spacing: 8) {
+                ProgressView(value: fraction > 0 ? fraction : nil)
+                    .progressViewStyle(.linear)
+                    .frame(width: 220)
+                Text("Getting Apple's speech files. They show your words as you speak, and fill in when your speech model isn't ready.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, 8)
+        case .failed:
+            Label("Couldn't get Apple's speech files. You can try again in Settings → Recording.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .padding(.top, 8)
+        case .checking, .needsDownload, .ready, .unsupported:
+            EmptyView()
         }
     }
 

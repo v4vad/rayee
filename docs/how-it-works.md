@@ -4,19 +4,31 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 ## One dictation, start to finish
 
-1. **Hotkey.** `HotkeyManager` listens system-wide (Option+Space by default). Pressing it again stops.
+1. **Hotkey.** `HotkeyManager` listens system-wide (Option+Space by default). Pressing it again stops. It works while the speech model is loading or has failed: recording starts at once.
 2. **Recording.** `AudioRecorder` captures 16 kHz mono Float32. It keeps 0.3 s from before speech is detected, so soft first sounds aren't clipped. It stops by itself after the user has been quiet for the chosen time (default 30 s, slider 5–60 s), or at 5 minutes.
 3. **Live preview** (optional, on by default). `LiveTranscriber` feeds the same audio to Apple's on-device recognizer and shows draft words in the recorder. See the rules below.
-4. **Transcription.** WhisperKit turns the audio into text. This text, not the preview, is what gets pasted.
+4. **Transcription.** The chosen speech model turns the audio into text: a Whisper model, or Apple's recognizer. If the Whisper model can't (not loaded, still loading, failed), Apple's text is used. `DictationTranscription` decides.
 5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: the recorder closes and nothing is saved.
 6. **Delivery.** `PasteTargetDetector` decides: if there's a text field, `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. `DeliveryLine` pastes one dictation at a time, in the order spoken. Otherwise the recorder shows a Copy card.
-7. **History.** The tidied text is saved in SQLite at `~/.rayee/history.db`. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
+7. **History.** The tidied text is saved in SQLite at `~/.rayee/history.db`, with the model that really wrote it. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
 
 ## Rules that must hold
 
+**Which text is used**
+- Whisper chosen and working: Whisper's text, even when it's empty. Empty means nothing was said, not a failure.
+- Whisper chosen but unable to run: the words Apple already heard live. Only with live words off, or if Apple stopped early, does Apple go over the recorded audio.
+- Apple chosen: Apple's text, with no fallback. No Whisper model is loaded or downloaded.
+- Neither can work: the recorder says so and offers Try Again, which reloads the model and gets Apple's language files.
+
+**Apple's recognizer**
+- It needs no speech-recognition permission. Don't add one, or a prompt.
+- When its text is used, finish it properly (`LiveTranscriber.finish`): cancelling drops the last words.
+- When Apple writes the pasted text it runs without `fastResults`, which costs accuracy ("things taste civil" for "things stay civil"). So its live words come about 4 s after you start instead of 1 s.
+- macOS reports a language as not installed until the app reserves it, even if the files are on the Mac. `LivePreviewPreparer.claimIfOnThisMac` reserves it without downloading. Downloads happen only in setup, in Settings, or with Try Again.
+
 **Live preview**
 - Apple's recognizer **crashes the app if it gets Float32 audio.** Always convert to `SpeechAnalyzer.bestAvailableAudioFormat` (16 kHz mono Int16 on the user's Mac).
-- It's a preview only. It never changes what's pasted, and the stop, paste and cancel paths never wait for it.
+- With a working Whisper model it's a preview only: it never changes what's pasted, and stopping, pasting and cancelling never wait for it.
 - If it fails, isn't available, or the language isn't supported, dictation works exactly as without it. Failures are logged, never shown.
 - It uses the audio Rayee already records, tapped before speech detection, and never opens the microphone a second time.
 - At most 3 lines show. The recorder grows one line at a time and never shrinks while recording, so it doesn't jitter.
@@ -34,6 +46,7 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 **Unit tests**
 - They run inside a hidden copy of Rayee that shares the installed app's settings, so `Config.isRunningTests` keeps them away from saved settings, `~/.rayee` and the hotkey.
+- `RealSpeechTests` runs the real models on copies you make for it, one part with the network cut off. It's skipped unless asked for; see the file.
 
 **Privacy**
 - No log file. `AppLogger` prints to Xcode's console only, and dictated text is never logged.
@@ -52,9 +65,10 @@ Sparkle reads `appcast.xml` from the `main` branch. A downloaded update installs
 
 | Decision | Why |
 |---|---|
-| Apple's recognizer for the preview, Whisper for the pasted text | Apple's is fast and runs in its own process (about 10 MB extra for Rayee); Whisper is more accurate. |
+| Apple's recognizer for the preview, the chosen model for the pasted text | Apple's is fast and runs in its own process (about 10 MB extra for Rayee). |
+| Apple's recognizer is a choice, and the fallback for Whisper | The user always gets their words, and Rayee can stay light with no model of its own. No model is removed because another does better. |
 | Telugu preview shows English letters; the paste is Telugu script | That's what Apple returns. Revisit after real Telugu use. |
-| Preview language is a setting (default English (India)) | Apple's recognizer needs one language per recording; Whisper still detects the language by itself. |
+| Apple's language is a setting (default English (India)) | Apple's recognizer needs one language per recording; Whisper still detects the language by itself. |
 | No "stop at a natural pause" | The user pauses to think. They stop with the hotkey. |
 | No fast-mode switch | WhisperKit already decodes greedily; the switch could do nothing. |
 | No AI clean-up (Smart Dictation removed, Dec 2026) | In the user's history it changed nothing or only punctuation 78% of the time, and at least 9 of 446 results were badly wrong (it answered the dictation or made up text). Fixed rules are predictable, and the app is far smaller. |

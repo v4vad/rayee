@@ -63,6 +63,22 @@ struct SpeechModelReadiness: Equatable {
     }
 }
 
+/// How the recorder's Try Again is going.
+enum TryAgainResult: Equatable {
+    case stillWorking, worked, failed
+
+    /// It worked if anything can write the next dictation: the chosen model, or Apple's in its place.
+    init(_ chosen: SpeechModelReadiness, apple: AppleLanguageState) {
+        if chosen.isReady || apple == .ready {
+            self = .worked
+        } else if chosen.isLoading || apple == .checking || apple.downloadProgress != nil {
+            self = .stillWorking
+        } else {
+            self = .failed
+        }
+    }
+}
+
 /// What Apple's recognizer is being used for, which decides how it's set up.
 enum AppleSpeechUse: Equatable {
     /// Draft words while Whisper writes the text: as fast as possible
@@ -89,9 +105,12 @@ enum AppleSpeechResult: Equatable, Sendable {
     case partial(String)
 }
 
+/// Nothing could turn the recording into text.
 enum SpeechUnavailableError: Error, Equatable {
-    /// No speech model could work on the recording
-    case noModel
+    /// Apple's is the chosen model and couldn't run, most likely because its language isn't on this Mac
+    case apple
+    /// The chosen Whisper model couldn't run, and neither could Apple's in its place
+    case whisperAndApple
 }
 
 /// Turns one finished recording into text. The models are passed in, so the choice between them can be tested.
@@ -103,10 +122,20 @@ struct DictationTranscription {
     /// Runs Apple's recognizer over the whole recording
     var appleRecorded: () async throws -> String
 
+    /// Whisper's text if a Whisper model is chosen and works, even if it's empty (nothing was said).
+    /// Otherwise Apple's, so a model that is missing, still loading or broken never costs the user their words.
     func run() async throws -> SpeechText {
-        switch choice {
-        case .whisper: return try await whisper()
-        case .apple: return SpeechText(text: try await appleText(), model: SpeechModelChoice.appleID)
+        if case .whisper(let name) = choice {
+            do {
+                return try await whisper()
+            } catch {
+                AppLogger.log("\(name) couldn't write this dictation, using Apple: \(error)", category: "transcription")
+            }
+        }
+        do {
+            return SpeechText(text: try await appleText(), model: SpeechModelChoice.appleID)
+        } catch {
+            throw choice == .apple ? SpeechUnavailableError.apple : .whisperAndApple
         }
     }
 

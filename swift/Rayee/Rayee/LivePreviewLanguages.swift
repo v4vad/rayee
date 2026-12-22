@@ -65,7 +65,7 @@ final class LivePreviewLanguages: ObservableObject {
     func choose(_ identifier: String) {
         currentTask?.cancel()
         generation += 1
-        if identifier != latestIdentifier || state.downloadProgress != nil { state = .checking }
+        if identifier != latestIdentifier || state != .ready { state = .checking }
         latestIdentifier = identifier
         // A new pick ends any earlier download display; its task is out of date now
         progressObservation?.invalidate()
@@ -88,7 +88,8 @@ final class LivePreviewLanguages: ObservableObject {
     private func perform(_ identifier: String, generation mine: Int) async {
         let found = await Self.lookUp(identifier)
         guard isLatest(mine) else { return }
-        state = found
+        // "Needs download" isn't worth showing: the download starts right away
+        if found != .needsDownload { state = found }
         guard found != .unsupported else {
             AppLogger.log("Apple's recognizer doesn't support \(identifier)", category: "live")
             currentTask = nil

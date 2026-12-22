@@ -68,7 +68,6 @@ struct SimpleMenuView: View {
 
     private var recordButtonText: String {
         switch appState.status {
-        case .loadingModels: return "Loading models..."
         case .ready, .error: return "Record"
         case .recording: return "Stop Recording"
         case .transcribing: return "Transcribing..."
@@ -76,10 +75,7 @@ struct SimpleMenuView: View {
     }
 
     private var canRecord: Bool {
-        switch appState.status {
-        case .ready, .error, .recording: return true
-        case .loadingModels, .transcribing: return false
-        }
+        appState.status != .transcribing
     }
 
     // MARK: - Helper Methods

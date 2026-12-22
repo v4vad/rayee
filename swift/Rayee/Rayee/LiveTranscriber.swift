@@ -333,20 +333,20 @@ extension LiveTranscriber {
     static func transcribe(_ samples: [Float], languageIdentifier: String) async throws -> String {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: Config.audioSampleRate, channels: 1, interleaved: false)
-        else { throw SpeechUnavailableError.noModel }
+        else { throw SpeechUnavailableError.apple }
         let transcriber = LiveTranscriber(languageIdentifier: languageIdentifier, use: .recordedAudio)
         transcriber.start()
         let chunk = Int(Config.audioSampleRate)
         for start in stride(from: 0, to: samples.count, by: chunk) {
             let part = samples[start..<min(start + chunk, samples.count)]
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)),
-                  let channel = buffer.floatChannelData?[0] else { throw SpeechUnavailableError.noModel }
+                  let channel = buffer.floatChannelData?[0] else { throw SpeechUnavailableError.apple }
             buffer.frameLength = buffer.frameCapacity
             part.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: part.count) }
             transcriber.append(buffer)
         }
         guard case .complete(let text) = await transcriber.finish(timeout: Config.appleRecordingTimeout) else {
-            throw SpeechUnavailableError.noModel
+            throw SpeechUnavailableError.apple
         }
         return text
     }
