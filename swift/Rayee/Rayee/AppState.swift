@@ -110,6 +110,7 @@ class AppState: ObservableObject {
         guard !Config.isRunningTests else { return }
         startHotkeyListening()
         loadSpeechModel()
+        MicrophoneStandby.shared.refresh()
     }
 
     deinit {
@@ -280,6 +281,11 @@ class AppState: ObservableObject {
         // Handle transcription completion
         transcriptionCoordinator.onTranscriptionComplete = { [weak self] result in
             self?.handleTranscriptionResult(result)
+        }
+
+        // The microphone hears the user: show the red dot
+        transcriptionCoordinator.onListening = { [weak self] in
+            self?.recorder.microphoneHears()
         }
 
         // Forward audio levels to the recorder's bars

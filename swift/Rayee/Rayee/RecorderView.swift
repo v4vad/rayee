@@ -94,6 +94,7 @@ struct RecorderView: View {
             Circle()
                 .fill(Color(red: 1, green: 0.27, blue: 0.23))
                 .frame(width: 8, height: 8)
+                .opacity(controller.isMicrophoneOn ? 1 : 0)
             Spacer(minLength: 0)
             Text(controller.recordingDuration >= 3 ? Self.timer(controller.recordingDuration) : "")
                 .font(.system(size: 12, weight: .medium).monospacedDigit())

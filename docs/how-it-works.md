@@ -5,7 +5,7 @@ What happens on each dictation, the rules each part must keep, and the decisions
 ## One dictation, start to finish
 
 1. **Hotkey.** `HotkeyManager` listens system-wide (Option+Space by default). Pressing it again stops. It works while the speech model is loading or has failed: recording starts at once.
-2. **Recording.** `AudioRecorder` captures 16 kHz mono Float32. It keeps 0.3 s from before speech is detected, so soft first sounds aren't clipped. It stops by itself after the user has been quiet for the chosen time (default 30 s, slider 5–60 s), or at 5 minutes.
+2. **Recording.** `AudioRecorder` captures 16 kHz mono Float32. The recorder opens at once; the start sound and the red dot follow when the first audio arrives. It keeps the last 2 s from before speech is detected, so soft first words aren't lost. It stops by itself after the user has been quiet for the chosen time (default 30 s, slider 5–60 s), or at 5 minutes.
 3. **Live preview** (optional, on by default). `LiveTranscriber` feeds the same audio to Apple's on-device recognizer and shows draft words in the recorder. See the rules below.
 4. **Transcription.** The chosen speech model turns the audio into text: a Whisper model, or Apple's recognizer. If the Whisper model can't (not loaded, still loading, failed), Apple's text is used. `DictationTranscription` decides.
 5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: the recorder closes and nothing is saved.
@@ -19,6 +19,14 @@ What happens on each dictation, the rules each part must keep, and the decisions
 - Whisper chosen but unable to run: the words Apple already heard live. Only with live words off, or if Apple stopped early, does Apple go over the recorded audio.
 - Apple chosen: Apple's text, with no fallback. No Whisper model is loaded or downloaded.
 - Neither can work: the recorder says so and offers Try Again, which reloads the model and gets Apple's language files.
+
+**Starting the microphone** (`MicrophoneStart` has the rules, `MicrophoneStandby` does the work)
+- While idle, the microphone is made ready but never turned on: no orange indicator and no idle work. Only with permission already given, and only for built-in and cabled microphones. A Bluetooth headset could switch to call mode and an iPhone could wake up, so those, and software microphones, are set up when the shortcut is pressed.
+- It's made ready again when the default microphone or its format changes, after waking, and after each recording. Just before use it's compared with the current microphone. If it's stale, doesn't start, or gives no audio for 0.7 s, a new one is set up.
+- No audio within 2 s of macOS starting the microphone is an error. The time a headset needs to connect isn't counted, up to 8 s.
+- Completely blank audio (a headset still switching) holds back the start sound and dot for up to 1 s. In Noisy room mode they also wait until the room is measured (0.2 s), so the sound doesn't disturb it.
+- The start sound isn't speech: for 0.6 s after it, up to 0.25 s of sound is put down to it. That audio is still kept, and anything longer counts as speech.
+- The microphone is opened and closed on its own queue, never on the main thread, which also handles every key press.
 
 **Apple's recognizer**
 - It needs no speech-recognition permission. Don't add one, or a prompt.

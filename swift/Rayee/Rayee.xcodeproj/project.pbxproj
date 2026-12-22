@@ -52,6 +52,8 @@
 		A10000A0001 /* TranscriptTidy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000A0000 /* TranscriptTidy.swift */; };
 		A10000B0001 /* SpeechModelFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000B0000 /* SpeechModelFiles.swift */; };
 		A10000C0001 /* SpeechModelChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000C0000 /* SpeechModelChoice.swift */; };
+		A10000D0001 /* MicrophoneStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000D0000 /* MicrophoneStart.swift */; };
+		A10000E0001 /* MicrophoneStandby.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000E0000 /* MicrophoneStandby.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -112,6 +114,8 @@
 		A10000A0000 /* TranscriptTidy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTidy.swift; sourceTree = "<group>"; };
 		A10000B0000 /* SpeechModelFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelFiles.swift; sourceTree = "<group>"; };
 		A10000C0000 /* SpeechModelChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelChoice.swift; sourceTree = "<group>"; };
+		A10000D0000 /* MicrophoneStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneStart.swift; sourceTree = "<group>"; };
+		A10000E0000 /* MicrophoneStandby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneStandby.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -176,6 +180,8 @@
 				A1000530000 /* VocabularySettingsTab.swift */,
 				A1000400000 /* HotkeyPickerView.swift */,
 				A1000520000 /* UpdateManager.swift */,
+				A10000E0000 /* MicrophoneStandby.swift */,
+				A10000D0000 /* MicrophoneStart.swift */,
 				A10000C0000 /* SpeechModelChoice.swift */,
 				A10000B0000 /* SpeechModelFiles.swift */,
 				A10000A0000 /* TranscriptTidy.swift */,
@@ -354,6 +360,8 @@
 				A1000530001 /* VocabularySettingsTab.swift in Sources */,
 				A1000400001 /* HotkeyPickerView.swift in Sources */,
 				A1000520001 /* UpdateManager.swift in Sources */,
+				A10000E0001 /* MicrophoneStandby.swift in Sources */,
+				A10000D0001 /* MicrophoneStart.swift in Sources */,
 				A10000C0001 /* SpeechModelChoice.swift in Sources */,
 				A10000B0001 /* SpeechModelFiles.swift in Sources */,
 				A10000A0001 /* TranscriptTidy.swift in Sources */,

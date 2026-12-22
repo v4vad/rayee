@@ -47,8 +47,26 @@ enum Config {
     /// pushing the threshold above normal speaking level.
     static let maxAdaptiveSilenceThreshold: Float = 0.03
 
-    /// Audio kept from just before speech is detected, so soft first sounds aren't clipped (seconds)
-    static let preRollDuration: TimeInterval = 0.3
+    /// Audio kept from just before speech is detected, so soft first words aren't lost (seconds)
+    static let preRollDuration: TimeInterval = 2.0
+
+    /// Longest wait for the first audio once the microphone has started (seconds)
+    static let firstAudioLimit: TimeInterval = 2.0
+
+    /// Longest wait for macOS to start the microphone at all (seconds). A Bluetooth headset can need a while.
+    static let microphoneStartLimit: TimeInterval = 8.0
+
+    /// If a microphone made ready in advance gives no audio for this long, a new one is set up (seconds)
+    static let preparedMicrophoneLimit: TimeInterval = 0.7
+
+    /// Completely blank audio holds back the start sound and the red dot for at most this long (seconds)
+    static let blankAudioLimit: TimeInterval = 1.0
+
+    /// How long after the start sound is played the microphone may still pick it up (seconds)
+    static let startSoundWindow: TimeInterval = 0.6
+
+    /// The most sound in that time that is put down to the start sound: two 0.1 s chunks (seconds)
+    static let startSoundAllowance: TimeInterval = 0.25
 
     /// Maximum recording duration before auto-stop (seconds), when the timeout switch is on
     static let maxRecordingDuration: TimeInterval = 300.0

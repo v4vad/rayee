@@ -12,7 +12,13 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 
 ## Dictating and pasting
 
-- [ ] Speak the instant you press the hotkey: the first word is in the transcript.
+- [ ] Built-in microphone: speak the instant you press the hotkey. The first word is in the transcript.
+- [ ] AirPods as the microphone: the recorder opens at once, and the red dot and start sound come a little later. Speak on the sound: the first word is there.
+- [ ] While Rayee is idle there's no orange microphone dot in the menu bar, and music on AirPods keeps its full quality.
+- [ ] After sleep, and after switching between AirPods and the built-in microphone: the next dictation works.
+- [ ] Press the hotkey twice quickly, or the hotkey then Esc: the recorder closes and the orange dot goes away.
+- [ ] Press the hotkey, say nothing after the start sound, press it again: nothing is pasted. Try it with the speakers loud.
+- [ ] Say only "yes" right after the start sound: it's pasted.
 - [ ] Noisy room: Rayee still stops by itself after you stop talking.
 - [ ] Dictating into TextEdit shows "Pasted", the shape retracts, and the text is there.
 - [ ] Finder desktop in front: the Copy card appears and Return copies. Pressing the hotkey while the Copy card is open pastes into the previous app, without flicker.

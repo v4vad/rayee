@@ -10,6 +10,7 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **Apple's recognizer is a speech model you can choose**, and it fills in when a Whisper model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
 - **Starts without the internet:** a model that's on the Mac loads from disk. Settings lists what's on this Mac when offline too.
 - **Whisper loads when Rayee starts**, not at the first dictation, so the first one is faster but memory is used from the start. Unloading when idle is being measured separately.
+- **First words aren't lost:** the microphone is made ready in advance (but stays off), the start sound and red dot wait until it really hears you, and the last 2 seconds before detected speech are kept.
 - **Fixed:** a small memory leak with every key pressed. WhisperKit 1.2.0 and Sparkle 2.11.0.
 
 ## Known issues

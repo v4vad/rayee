@@ -85,6 +85,9 @@ class TranscriptionCoordinator: ObservableObject {
     /// Callback when transcription completes
     var onTranscriptionComplete: ((TranscriptionResult) -> Void)?
 
+    /// Callback when the microphone really hears the user (for the red dot)
+    var onListening: (() -> Void)?
+
     /// Callback for audio level updates (for waveform visualization)
     var onAudioLevelUpdate: ((Float) -> Void)?
 
@@ -146,6 +149,11 @@ class TranscriptionCoordinator: ObservableObject {
 
     /// Start recording audio
     private func startRecording() {
+        // Nothing to ask: start in this very moment
+        if AudioRecorder.hasMicrophonePermission() {
+            beginRecordingSession()
+            return
+        }
         Task { @MainActor in
             // Request microphone permission if needed
             let hasPermission = await AudioRecorder.requestMicrophonePermission()
@@ -160,22 +168,31 @@ class TranscriptionCoordinator: ObservableObject {
 
     /// Actually start the audio recording session
     private func beginRecordingSession() {
+        // The shortcut can be pressed twice while macOS asks for permission
+        guard !isRecording && !isTranscribing else { return }
+
+        // This opens the recorder. The start sound and the red dot wait until the microphone hears something.
         isRecording = true
-        audioFeedback.playStartSound()
 
         // Create recorder with user's settings
-        audioRecorder = AudioRecorder(
+        let recorder = AudioRecorder(
             silenceDuration: settings.silenceDuration,
             adaptiveVADEnabled: settings.adaptiveVADEnabled
         )
+        audioRecorder = recorder
+        recorder.onListening = { [weak self, weak recorder] in
+            guard let self else { return }
+            self.onListening?()
+            if self.audioFeedback.playStartSound() { recorder?.startSoundPlayed() }
+        }
 
         // Set up callbacks
-        audioRecorder?.onRecordingComplete = { [weak self] result in
+        recorder.onRecordingComplete = { [weak self] result in
             self?.handleRecordingComplete(result)
         }
 
         // Forward audio levels to the UI for waveform visualization
-        audioRecorder?.onAudioLevel = { [weak self] level in
+        recorder.onAudioLevel = { [weak self] level in
             self?.onAudioLevelUpdate?(level)
         }
 
@@ -186,7 +203,7 @@ class TranscriptionCoordinator: ObservableObject {
         if let use = AppleSpeechUse.whileRecording(choice, showsWords: settings.livePreviewEnabled) {
             let transcriber = LiveTranscriber(languageIdentifier: language, use: use)
             liveTranscriber = transcriber
-            audioRecorder?.onRawBuffer = { [weak transcriber] buffer in
+            recorder.onRawBuffer = { [weak transcriber] buffer in
                 transcriber?.append(buffer)
             }
             if use.showsWords {
@@ -198,12 +215,7 @@ class TranscriptionCoordinator: ObservableObject {
             transcriber.start()
         }
 
-        // Start recording
-        do {
-            try audioRecorder?.startRecording()
-        } catch {
-            handleRecordingError(error)
-        }
+        recorder.startRecording()
     }
 
     /// Tear down Apple's recognizer without waiting for it
@@ -226,13 +238,13 @@ class TranscriptionCoordinator: ObservableObject {
 
         case .failure(let error):
             live?.stop()
+            // A denied microphone records pure silence or nothing at all. Say so.
+            if !AudioRecorder.hasMicrophonePermission() {
+                AppLogger.log("Nothing heard and microphone permission is missing", category: "transcription")
+                handleRecordingError(AudioRecorderError.noMicrophonePermission)
+                return
+            }
             if case .noAudioRecorded = error {
-                // A denied microphone records pure silence. Say so instead of silently closing.
-                if !AudioRecorder.hasMicrophonePermission() {
-                    AppLogger.log("No speech heard and microphone permission is missing", category: "transcription")
-                    handleRecordingError(AudioRecorderError.noMicrophonePermission)
-                    return
-                }
                 AppLogger.log("Recording ended with no speech detected", category: "transcription")
                 audioFeedback.playStopSound()
                 onTranscriptionComplete?(.cancelled)
