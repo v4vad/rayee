@@ -20,14 +20,20 @@ Rayee updates itself: new versions download in the background and install when y
 - **Notch recorder** - A small recorder grows out of the notch while you dictate (a floating capsule on screens without a notch)
 - **Live preview** - See your words in the recorder as you speak (English, Telugu and more, using macOS's own recognizer)
 - **Auto-paste** - The text goes where your cursor is. When there's nowhere to paste, Rayee shows it with a Copy button, and your clipboard is put back afterwards
-- **Dictionary** - Teach it names, jargon and technical terms
+- **Dictionary** - Teach it names, jargon and technical terms (used by the Whisper models)
 - **History** - Search and copy past dictations
 - **Stops by itself** - Recording ends when you stop talking for a while (you choose how long), or press the hotkey again
 
 ## Models
 
-- **Speech:** [WhisperKit](https://github.com/argmaxinc/WhisperKit) runs OpenAI's Whisper on-device. Rayee recommends Whisper large-v3 turbo (about 630 MB) on M2 and newer, and you can pick a smaller one in Settings → Speech Model.
-- The model downloads the first time it's used and is stored in `~/.rayee`.
+- **Parakeet** (recommended, about 630 MB): fast and accurate in English and 24 other European languages.
+- **Whisper** (75 MB to 1.6 GB): many more languages, run by [WhisperKit](https://github.com/argmaxinc/WhisperKit).
+- **Apple:** the recognizer built into macOS. It also fills in when the model you chose isn't ready.
+- Only the model you choose is downloaded, to `~/.rayee`. It leaves memory after 15 minutes without a dictation.
+
+### Credits
+
+The Parakeet model is [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream, based on [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, [converted to Core ML](https://huggingface.co/FluidInference/parakeet-ultra-coreml) by FluidInference. It's licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and Rayee uses it unchanged. It runs with [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache 2.0).
 
 ## Building from source
 

@@ -18,23 +18,31 @@ enum Config {
 
     // MARK: - Model Storage
 
-    /// Local directory for WhisperKit model downloads.
-    /// Kept under ~/.rayee (NOT ~/Documents/huggingface) so models never sync to
+    /// Where speech models are downloaded to; `SpeechModelFiles` has the folders inside.
+    /// Kept under ~/.rayee (NOT ~/Documents) so models never sync to
     /// iCloud and waste the user's iCloud storage.
-    static let whisperKitDownloadBase: URL = {
+    static let modelsRoot: URL = {
         if isRunningTests {
             // Unit tests must never read or change the user's models
             return FileManager.default.temporaryDirectory.appendingPathComponent("rayee-tests-models")
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let base = home.appendingPathComponent(".rayee").appendingPathComponent("whisperkit_models")
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rayee")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
     }()
+
+    // MARK: - Speech model in memory
+
+    /// How long without a dictation before the speech model leaves memory (seconds)
+    static let speechModelRestAfter: TimeInterval = 15 * 60
+
+    /// Longest wait for a speech model that is still loading when recording stops; then Apple's text is used (seconds).
+    /// macOS usually loads one in well under a second, but sometimes needs 10 to 30.
+    static let speechModelWait: TimeInterval = 1.0
 
     // MARK: - Audio Recording
 
-    /// Audio sample rate for recording (Hz) - Whisper expects 16kHz
+    /// Audio sample rate for recording (Hz) - the speech models expect 16kHz
     static let audioSampleRate: Double = 16000.0
 
     /// Audio level below this is considered silence

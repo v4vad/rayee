@@ -37,7 +37,7 @@ enum UserFacingError {
             switch unavailable {
             case .apple:
                 return "Rayee couldn't write that down. Apple's speech files for your language aren't ready on this Mac."
-            case .whisperAndApple:
+            case .modelAndApple:
                 return "Rayee couldn't write that down. Your speech model isn't ready, and Apple's isn't on this Mac to fill in."
             }
         }
@@ -198,7 +198,7 @@ class TranscriptionCoordinator: ObservableObject {
 
         // Apple's recognizer hears the same audio: to show words while the user speaks,
         // and to write the text when it's the chosen speech model.
-        choice = SpeechModelChoice(id: settings.selectedWhisperKitModel)
+        choice = SpeechModelChoice(id: settings.selectedSpeechModel)
         language = settings.livePreviewLanguage
         if let use = AppleSpeechUse.whileRecording(choice, showsWords: settings.livePreviewEnabled) {
             let transcriber = LiveTranscriber(languageIdentifier: language, use: use)
@@ -272,16 +272,15 @@ class TranscriptionCoordinator: ObservableObject {
         let vocabulary = settings.vocabularyList
         let transcription = DictationTranscription(
             choice: choice,
-            whisper: {
-                try await WhisperKitManager.shared.transcribe(audioBuffer: result.audioData, vocabulary: vocabulary)
-            },
+            modelIsLoaded: { await SpeechModelManager.shared.isLoaded(within: $0) },
+            model: { try await SpeechModelManager.shared.transcribe(result.audioData, vocabulary: vocabulary) },
             appleLive: live.map { live in { await live.finish(timeout: Config.appleFinishTimeout) } },
             appleRecorded: {
                 try await LiveTranscriber.transcribe(result.audioData, languageIdentifier: language)
             })
 
         Task { @MainActor in
-            // Once Whisper's text is in, drop the preview without waiting for it
+            // Once the chosen model's text is in, drop the preview without waiting for it
             defer { live?.stop() }
             do {
                 let heard = try await transcription.run()

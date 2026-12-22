@@ -167,13 +167,7 @@ final class LiveTranscriber: @unchecked Sendable {
     func finish(timeout: TimeInterval) async -> AppleSpeechResult {
         rawContinuation.finish()
         let work = lock.withLock { setupTask }
-        if let work {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                let first = FirstCaller()
-                Task { await work.value; if first.claim() { done.resume() } }
-                Task { try? await Task.sleep(for: .seconds(timeout)); if first.claim() { done.resume() } }
-            }
-        }
+        await work?.wait(atMost: timeout)
         let result: AppleSpeechResult = lock.withLock {
             let text = latest.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return heardEverything ? .complete(text) : .partial(text)
@@ -324,6 +318,17 @@ private final class FirstCaller: @unchecked Sendable {
         lock.withLock {
             defer { claimed = true }
             return !claimed
+        }
+    }
+}
+
+extension Task where Success == Void, Failure == Never {
+    /// Waits for the task to end, but no longer than this. The task itself goes on.
+    func wait(atMost seconds: TimeInterval) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let first = FirstCaller()
+            Task { await value; if first.claim() { done.resume() } }
+            Task { try? await Task<Never, Never>.sleep(for: .seconds(seconds)); if first.claim() { done.resume() } }
         }
     }
 }

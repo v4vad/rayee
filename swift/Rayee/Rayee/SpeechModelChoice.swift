@@ -12,18 +12,41 @@ import Foundation
 enum SpeechModelChoice: Equatable {
     /// The recognizer built into macOS
     case apple
-    /// A Whisper model, e.g. "openai_whisper-small"
-    case whisper(String)
+    /// A model Rayee downloads and runs itself: Parakeet, or a Whisper model such as "openai_whisper-small"
+    case downloaded(String)
 
     static let appleID = "apple"
 
     init(id: String) {
-        self = id == Self.appleID ? .apple : .whisper(id)
+        self = id == Self.appleID ? .apple : .downloaded(id)
     }
 
     /// How History names the model that wrote a dictation
     static func historyName(_ id: String) -> String {
-        id == appleID ? "Apple" : id
+        id == appleID ? "Apple" : FluidAudioModel(rawValue: id)?.name ?? id
+    }
+}
+
+/// Where the downloaded speech model in use stands.
+enum SpeechModelPhase: Equatable {
+    /// None is wanted: Apple's is the chosen model, or Rayee has only just started
+    case none
+    /// Being downloaded or loaded
+    case loading
+    case loaded
+    /// Let go after a quiet spell, to free memory. The next recording brings it back, so nothing is wrong
+    case resting
+    /// On its way back from resting
+    case waking
+    case failed(String)
+}
+
+/// When a speech model that isn't being used leaves memory.
+enum SpeechModelRest {
+    /// Seconds until the model may go; 0 means now.
+    static func timeLeft(lastUse: Date, now: Date, limit: TimeInterval) -> TimeInterval {
+        // Never more than the limit, even if the Mac's clock was set back
+        min(limit, max(0, limit - now.timeIntervalSince(lastUse)))
     }
 }
 
@@ -53,10 +76,11 @@ struct SpeechModelReadiness: Equatable {
         self.isLoading = isLoading
     }
 
-    init(choice: SpeechModelChoice, whisperLoaded: Bool, whisperLoading: Bool, apple: AppleLanguageState) {
+    init(choice: SpeechModelChoice, model: SpeechModelPhase, apple: AppleLanguageState) {
         switch choice {
-        case .whisper:
-            self.init(isReady: whisperLoaded, isLoading: whisperLoading)
+        case .downloaded:
+            // Resting is Rayee's own doing and mends itself, so it counts as ready
+            self.init(isReady: [.loaded, .resting, .waking].contains(model), isLoading: model == .loading)
         case .apple:
             self.init(isReady: apple == .ready, isLoading: apple == .checking || apple.downloadProgress != nil)
         }
@@ -81,7 +105,7 @@ enum TryAgainResult: Equatable {
 
 /// What Apple's recognizer is being used for, which decides how it's set up.
 enum AppleSpeechUse: Equatable {
-    /// Draft words while Whisper writes the text: as fast as possible
+    /// Draft words while a downloaded model writes the text: as fast as possible
     case preview
     /// Its text is what gets pasted: accuracy first
     case dictation(showsWords: Bool)
@@ -109,33 +133,41 @@ enum AppleSpeechResult: Equatable, Sendable {
 enum SpeechUnavailableError: Error, Equatable {
     /// Apple's is the chosen model and couldn't run, most likely because its language isn't on this Mac
     case apple
-    /// The chosen Whisper model couldn't run, and neither could Apple's in its place
-    case whisperAndApple
+    /// The chosen model couldn't run, and neither could Apple's in its place
+    case modelAndApple
 }
 
 /// Turns one finished recording into text. The models are passed in, so the choice between them can be tested.
 struct DictationTranscription {
     var choice: SpeechModelChoice
-    var whisper: () async throws -> SpeechText
+    /// Waits at most this many seconds for the chosen model to be in memory, and says whether it is
+    var modelIsLoaded: (_ within: TimeInterval) async -> Bool
+    /// Runs the chosen model over the recording
+    var model: () async throws -> SpeechText
     /// Finishes the recognizer that listened during the recording, if there was one
     var appleLive: (() async -> AppleSpeechResult)?
     /// Runs Apple's recognizer over the whole recording
     var appleRecorded: () async throws -> String
 
-    /// Whisper's text if a Whisper model is chosen and works, even if it's empty (nothing was said).
-    /// Otherwise Apple's, so a model that is missing, still loading or broken never costs the user their words.
+    /// The chosen model's text if it's loaded and works, even if it's empty (nothing was said).
+    /// Otherwise Apple's, so a model that is missing, still loading or broken never costs the user
+    /// their words, and never makes them wait long.
     func run() async throws -> SpeechText {
-        if case .whisper(let name) = choice {
-            do {
-                return try await whisper()
-            } catch {
-                AppLogger.log("\(name) couldn't write this dictation, using Apple: \(error)", category: "transcription")
+        if case .downloaded(let name) = choice {
+            if await modelIsLoaded(Config.speechModelWait) {
+                do {
+                    return try await model()
+                } catch {
+                    AppLogger.log("\(name) couldn't write this dictation, using Apple: \(error)", category: "transcription")
+                }
+            } else {
+                AppLogger.log("\(name) isn't loaded, using Apple", category: "transcription")
             }
         }
         do {
             return SpeechText(text: try await appleText(), model: SpeechModelChoice.appleID)
         } catch {
-            throw choice == .apple ? SpeechUnavailableError.apple : .whisperAndApple
+            throw choice == .apple ? SpeechUnavailableError.apple : .modelAndApple
         }
     }
 

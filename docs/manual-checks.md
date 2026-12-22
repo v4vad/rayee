@@ -38,6 +38,10 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 
 ## Speech models
 
+- [ ] Settings → Speech Model → Parakeet → Download & Use: progress shows, the old model keeps working meanwhile, then Parakeet is "In Use". Dictate: History says "Parakeet".
+- [ ] Leave Rayee alone for 20 minutes, then dictate one short sentence: it's pasted within a second or so of stopping. Activity Monitor shows Rayee's memory low before it. The menu showed no warning.
+- [ ] New install (or a fresh user account): setup downloads Parakeet with a progress bar.
+- [ ] Settings → About: the Parakeet credit's links and "Show Licenses" open.
 - [ ] Settings → Speech Model → Apple → Use: dictate, and the last words are there. History says "Apple". Do it once with live words off.
 - [ ] Switch back to Whisper small, and press the shortcut right away while the menu-bar icon shows the arrow: recording starts at once and your words are pasted.
 - [ ] Turn off Wi-Fi, quit and reopen Rayee: Whisper still loads, and Settings → Speech Model lists it as "On this Mac".

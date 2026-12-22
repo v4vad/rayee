@@ -7,9 +7,12 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 ## Next update (not released yet)
 
 - **Smart Dictation (the AI clean-up) removed**, so the app is much smaller. Simple fixed rules now add the first capital and final full stop, and drop tags like `[BLANK_AUDIO]`. Why: [docs/how-it-works.md](docs/how-it-works.md).
-- **Apple's recognizer is a speech model you can choose**, and it fills in when a Whisper model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
+- **Parakeet is the new recommended speech model** (NVIDIA's, improved by Moondream): fewer mistakes than Whisper small and faster. New installs get it; existing ones keep their model until you pick another. Why: [docs/how-it-works.md](docs/how-it-works.md).
+- **The speech model leaves memory after 15 minutes without a dictation** and comes back when you start recording. If it isn't back in time, Apple's recognizer writes that one.
+- **"Download & Use" now does both:** the model you had stays in use until the new one is downloaded.
+- **Apple's recognizer is a speech model you can choose**, and it fills in when another model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
 - **Starts without the internet:** a model that's on the Mac loads from disk. Settings lists what's on this Mac when offline too.
-- **Whisper loads when Rayee starts**, not at the first dictation, so the first one is faster but memory is used from the start. Unloading when idle is being measured separately.
+- **The speech model loads when Rayee starts**, not at the first dictation, so the first one is faster.
 - **First words aren't lost:** the microphone is made ready in advance (but stays off), the start sound and red dot wait until it really hears you, and the last 2 seconds before detected speech are kept.
 - **Fixed:** a small memory leak with every key pressed. WhisperKit 1.2.0 and Sparkle 2.11.0.
 
@@ -18,7 +21,8 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
 - **"Pasted" can flash briefly** at the start of a new recording.
 - **Apple's language isn't downloaded by itself on Macs that are already set up.** If it's missing, there are no live words and no fallback until Settings → Recording is opened or Try Again is pressed. New setups download it.
-- **Dictionary words don't reach Apple's recognizer**, only Whisper models.
+- **Dictionary words reach only Whisper models**, not Parakeet or Apple's recognizer.
+- **Parakeet has no Telugu.** Use a Whisper model for it.
 
 ## Hands-on checks
 

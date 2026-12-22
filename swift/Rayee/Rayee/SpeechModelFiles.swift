@@ -2,22 +2,29 @@
 //  SpeechModelFiles.swift
 //  Rayee
 //
-//  Where a Whisper model lives on this Mac, whether everything it needs is there, and what to do
+//  Where a downloaded speech model lives on this Mac, whether everything it needs is there, and what to do
 //  about it: load from disk when complete, go online only for what's missing or damaged.
 //
 
 import Foundation
 import CryptoKit
 
-/// The files of downloaded Whisper models. A model needs two parts: its own folder, and the
-/// tokenizer (the word list), which WhisperKit keeps in a separate folder shared between models.
+/// The files of downloaded speech models. A FluidAudio model (Parakeet) is one folder. A Whisper model
+/// needs two parts: its own folder, and the tokenizer (the word list), which WhisperKit keeps in a
+/// separate folder shared between models.
 struct SpeechModelFiles: Sendable {
-    /// Layout: <base>/models/argmaxinc/whisperkit-coreml/<model>/ and <base>/models/openai/<tokenizer>/
-    let base: URL
+    /// `~/.rayee`, except in tests
+    let root: URL
+
+    /// <fluidAudioBase>/<model's folder>/
+    var fluidAudioBase: URL { root.appendingPathComponent("fluidaudio_models") }
+
+    /// <whisperBase>/models/argmaxinc/whisperkit-coreml/<model>/ and <whisperBase>/models/openai/<tokenizer>/
+    var whisperBase: URL { root.appendingPathComponent("whisperkit_models") }
 
     static let modelRepo = "argmaxinc/whisperkit-coreml"
 
-    /// Every model on Hugging Face has these, and can't load without them.
+    /// Every Whisper model on Hugging Face has these, and can't load without them.
     static let requiredModelFiles: [String] = ["AudioEncoder", "MelSpectrogram", "TextDecoder"].flatMap { part in
         ["analytics/coremldata.bin", "coremldata.bin", "metadata.json", "model.mil", "weights/weight.bin"]
             .map { "\(part).mlmodelc/\($0)" }
@@ -39,16 +46,19 @@ struct SpeechModelFiles: Sendable {
     }
 
     /// Whether a folder has everything, given its files and the downloader's own notes about it.
-    /// The downloader moves each file into place only once it's whole, and keeps "<file>.metadata" for
-    /// finished files and "<file>.<tag>.incomplete" for unfinished ones, so a note about a file that
-    /// isn't there means the download stopped partway.
+    /// Both downloaders move each file into place only once it's whole. WhisperKit's keeps "<file>.metadata"
+    /// for finished files and "<file>.<tag>.incomplete" for unfinished ones; FluidAudio's keeps
+    /// "<file>.partial" for unfinished ones. So a note about a file that isn't there means the download
+    /// stopped partway.
     static func isComplete(required: [String], fileSizes: [String: Int], downloadNotes: [String]) -> Bool {
         (required + downloadNotes.compactMap(notedFile)).allSatisfy { (fileSizes[$0] ?? 0) > 0 }
     }
 
     /// The file a downloader note is about, or nil if it isn't a note.
     static func notedFile(_ note: String) -> String? {
-        if note.hasSuffix(".metadata") { return String(note.dropLast(".metadata".count)) }
+        for ending in [".metadata", ".partial"] where note.hasSuffix(ending) {
+            return String(note.dropLast(ending.count))
+        }
         guard note.hasSuffix(".incomplete") else { return nil }
         let tagged = note.dropLast(".incomplete".count)
         return tagged.lastIndex(of: ".").map { String(tagged[..<$0]) }
@@ -57,15 +67,18 @@ struct SpeechModelFiles: Sendable {
     // MARK: - Folders
 
     func modelFolder(_ model: String) -> URL {
-        base.appendingPathComponent("models/\(Self.modelRepo)/\(model)")
+        if let fluidAudio = FluidAudioModel(rawValue: model) {
+            return fluidAudioBase.appendingPathComponent(fluidAudio.folder)
+        }
+        return whisperBase.appendingPathComponent("models/\(Self.modelRepo)/\(model)")
     }
 
     func tokenizerFolder(for model: String) -> URL {
-        base.appendingPathComponent("models/\(Self.tokenizerRepo(for: model))")
+        whisperBase.appendingPathComponent("models/\(Self.tokenizerRepo(for: model))")
     }
 
     private func modelNotes(_ model: String) -> URL {
-        base.appendingPathComponent("models/\(Self.modelRepo)/.cache/huggingface/download/\(model)")
+        whisperBase.appendingPathComponent("models/\(Self.modelRepo)/.cache/huggingface/download/\(model)")
     }
 
     private func tokenizerNotes(for model: String) -> URL {
@@ -74,6 +87,7 @@ struct SpeechModelFiles: Sendable {
 
     // MARK: - What's on this Mac
 
+    /// Whether a Whisper model's own folder is whole
     func isModelComplete(_ model: String) -> Bool {
         Self.isComplete(required: Self.requiredModelFiles,
                         fileSizes: Self.fileSizes(in: modelFolder(model)),
@@ -88,14 +102,20 @@ struct SpeechModelFiles: Sendable {
 
     /// True when the model can be loaded without the internet.
     func isComplete(_ model: String) -> Bool {
-        isModelComplete(model) && isTokenizerComplete(for: model)
+        if let fluidAudio = FluidAudioModel(rawValue: model) {
+            let sizes = Self.fileSizes(in: modelFolder(model))
+            return Self.isComplete(
+                required: fluidAudio.requiredFiles, fileSizes: sizes,
+                downloadNotes: sizes.keys.filter { $0.hasSuffix(".partial") })
+        }
+        return isModelComplete(model) && isTokenizerComplete(for: model)
     }
 
     /// Models that can be loaded without the internet.
     func completeModels() -> Set<String> {
-        let folder = base.appendingPathComponent("models/\(Self.modelRepo)")
+        let folder = whisperBase.appendingPathComponent("models/\(Self.modelRepo)")
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return Set(names.filter { !$0.hasPrefix(".") && isComplete($0) })
+        return Set((names.filter { !$0.hasPrefix(".") } + FluidAudioModel.allCases.map(\.rawValue)).filter(isComplete))
     }
 
     /// Relative path and size of every file under a folder; empty if the folder doesn't exist.
@@ -111,7 +131,7 @@ struct SpeechModelFiles: Sendable {
 
     // MARK: - Repair
 
-    /// Makes the next download fetch damaged files again. The downloader trusts its "finished" notes
+    /// Makes the next download fetch a Whisper model's damaged files again. The downloader trusts its "finished" notes
     /// without looking at the files, so this removes the notes (never the files) that don't match.
     func forgetDamagedFiles(of model: String) {
         for (folder, notes) in [(modelFolder(model), modelNotes(model)),
@@ -123,10 +143,22 @@ struct SpeechModelFiles: Sendable {
                 let lines = text.components(separatedBy: .newlines)
                 let expected = lines.count > 1 ? lines[1] : ""
                 if !Self.matches(file: folder.appendingPathComponent(name), fingerprint: expected) {
-                    AppLogger.log("Speech model file is damaged: \(name)", category: "whisper")
+                    AppLogger.log("Speech model file is damaged: \(name)", category: "model")
                     try? FileManager.default.removeItem(at: notes.appendingPathComponent(note))
                 }
             }
+        }
+    }
+
+    /// The same for a FluidAudio model, whose downloader trusts any file of the right size, so damaged ones
+    /// have to go. Only called with the fingerprints just read from Hugging Face, so a good copy can be fetched.
+    func removeDamagedFiles(of model: String, fingerprints: [String: String]) {
+        for (name, fingerprint) in fingerprints {
+            let file = modelFolder(model).appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: file.path),
+                  !Self.matches(file: file, fingerprint: fingerprint) else { continue }
+            AppLogger.log("Speech model file is damaged: \(name)", category: "model")
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -150,9 +182,15 @@ struct SpeechModelFiles: Sendable {
 
 enum SpeechModelError: LocalizedError {
     case downloadIncomplete
+    case notLoaded
 
     var errorDescription: String? {
-        "The speech model didn't finish downloading. Check your internet connection and try again."
+        switch self {
+        case .downloadIncomplete:
+            return "The speech model didn't finish downloading. Check your internet connection and try again."
+        case .notLoaded:
+            return "The speech model isn't loaded."
+        }
     }
 }
 

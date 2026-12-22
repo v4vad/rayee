@@ -28,7 +28,8 @@ enum SettingsKey {
     static let transformModel = "transformModel"
     static let hasCompletedSetup = "hasCompletedSetup"
     static let adaptiveVADEnabled = "adaptiveVADEnabled"
-    static let selectedWhisperKitModel = "selectedWhisperKitModel"
+    // The saved name is from when all models were WhisperKit's. Changing it would lose the user's choice.
+    static let selectedSpeechModel = "selectedWhisperKitModel"
     static let recorderStyle = "recorderStyle"
     static let livePreviewEnabled = "livePreviewEnabled"
     static let livePreviewLanguage = "livePreviewLanguage"
@@ -188,20 +189,20 @@ class SettingsManager: ObservableObject {
         "distil-large-v3": "distil-whisper_distil-large-v3"
     ]
 
-    var selectedWhisperKitModel: String {
+    var selectedSpeechModel: String {
         get {
-            if let saved = UserDefaults.standard.string(forKey: SettingsKey.selectedWhisperKitModel) {
+            if let saved = UserDefaults.standard.string(forKey: SettingsKey.selectedSpeechModel) {
                 return saved
             }
             // Migrate from old FasterWhisper name; unmapped old names fall back to the old default
             if let oldName = UserDefaults.standard.string(forKey: SettingsKey.selectedModel) {
                 let migrated = Self.fwToWhisperKitNames[oldName] ?? WhisperModelCatalog.legacyDefault
-                UserDefaults.standard.set(migrated, forKey: SettingsKey.selectedWhisperKitModel)
+                UserDefaults.standard.set(migrated, forKey: SettingsKey.selectedSpeechModel)
                 return migrated
             }
-            return WhisperModelCatalog.recommended
+            return SpeechModelCatalog.recommended
         }
-        set { UserDefaults.standard.set(newValue, forKey: SettingsKey.selectedWhisperKitModel) }
+        set { UserDefaults.standard.set(newValue, forKey: SettingsKey.selectedSpeechModel) }
     }
 
     private init() {
@@ -250,19 +251,17 @@ class SettingsManager: ObservableObject {
         let completedSetup = UserDefaults.standard.bool(forKey: SettingsKey.hasCompletedSetup)
         self.hasCompletedSetup = completedSetup
 
-        // v0.9: save a speech model choice once. Existing installs keep the old default
-        // (small); new installs get the recommended turbo model.
+        // Save a speech model choice once. Existing installs keep the old default
+        // (small); new installs get the recommended model.
         // (Uses the local `completedSetup`: `self` can't be read until init has set every property.)
-        let legacyModelFolder = Config.whisperKitDownloadBase
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml")
-            .appendingPathComponent(WhisperModelCatalog.legacyDefault)
+        let legacyModelFolder = SpeechModelFiles(root: Config.modelsRoot).modelFolder(WhisperModelCatalog.legacyDefault)
         let home = FileManager.default.homeDirectoryForCurrentUser
         // Only created once the user has transcribed something.
         let historyDB = home.appendingPathComponent(".rayee/history.db")
         // Models lived in Documents before v0.7.1.
         let preV071Models = home.appendingPathComponent("Documents/huggingface/models/argmaxinc/whisperkit-coreml")
         let fm = FileManager.default
-        WhisperModelCatalog.pinDefaultIfNeeded(
+        SpeechModelCatalog.pinDefaultIfNeeded(
             in: UserDefaults.standard,
             isExistingInstall: completedSetup
                 || fm.fileExists(atPath: legacyModelFolder.path)

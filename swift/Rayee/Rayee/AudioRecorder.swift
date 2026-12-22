@@ -30,7 +30,7 @@ enum AudioRecorderError: LocalizedError {
 // Result of a recording session
 struct RecordingResult {
     let duration: TimeInterval  // How long the recording was
-    let audioData: [Float]      // 16kHz mono samples, passed straight to WhisperKit
+    let audioData: [Float]      // 16kHz mono samples, passed straight to the speech model
 }
 
 /// Records one dictation. Its methods and callbacks are used on the main thread, except `onRawBuffer`.

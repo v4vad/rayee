@@ -6,12 +6,12 @@ final class SpeechModelFilesTests: XCTestCase {
     private var files: SpeechModelFiles!
 
     override func setUpWithError() throws {
-        files = SpeechModelFiles(base: FileManager.default.temporaryDirectory
+        files = SpeechModelFiles(root: FileManager.default.temporaryDirectory
             .appendingPathComponent("rayee-model-files-\(UUID().uuidString)"))
     }
 
     override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: files.base)
+        try? FileManager.default.removeItem(at: files.root)
     }
 
     private func write(_ text: String, to url: URL) throws {
@@ -49,6 +49,7 @@ final class SpeechModelFilesTests: XCTestCase {
         // Some models have extra parts; an unfinished one shows only in the downloader's notes
         XCTAssertFalse(complete(["a.bin": 1, "weights/w.bin": 9], notes: ["extra/p.bin.0abc12.incomplete"]))
         XCTAssertFalse(complete(["a.bin": 1, "weights/w.bin": 9], notes: ["extra/p.bin.metadata"]))
+        XCTAssertFalse(complete(["a.bin": 1, "weights/w.bin": 9], notes: ["extra/p.bin.partial"]))
     }
 
     func testAnOldUnfinishedNoteDoesNotMatterOnceTheFileIsThere() {
@@ -65,6 +66,26 @@ final class SpeechModelFilesTests: XCTestCase {
         XCTAssertTrue(files.isModelComplete(model))
         XCTAssertFalse(files.isComplete(model))
         XCTAssertEqual(files.completeModels(), [])
+    }
+
+    func testParakeetIsCompleteOnlyWithEveryFile() throws {
+        let parakeet = "parakeet-ultra"
+        let folder = files.modelFolder(parakeet)
+        XCTAssertEqual(folder.path, files.root.path + "/fluidaudio_models/parakeet-ultra")
+        XCTAssertFalse(files.isComplete(parakeet))
+        let required = try XCTUnwrap(FluidAudioModel(rawValue: parakeet)).requiredFiles
+        for file in required { try write("x", to: folder.appendingPathComponent(file)) }
+        XCTAssertTrue(files.isComplete(parakeet))
+        XCTAssertEqual(files.completeModels(), [parakeet])
+
+        // The library leaves the big file as "weight.bin.partial" when a download stops
+        for file in required {
+            let whole = folder.appendingPathComponent(file)
+            try FileManager.default.moveItem(at: whole, to: whole.appendingPathExtension("partial"))
+            XCTAssertFalse(files.isComplete(parakeet), file)
+            try FileManager.default.moveItem(at: whole.appendingPathExtension("partial"), to: whole)
+        }
+        XCTAssertTrue(files.isComplete(parakeet))
     }
 
     func testEachModelUsesTheTokenizerWhisperKitLooksFor() {
@@ -89,7 +110,7 @@ final class SpeechModelFilesTests: XCTestCase {
         let sha256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         let gitSHA1 = "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
         let folder = files.modelFolder(model)
-        let notes = files.base.appendingPathComponent(
+        let notes = files.whisperBase.appendingPathComponent(
             "models/argmaxinc/whisperkit-coreml/.cache/huggingface/download/\(model)")
         for (name, text, fingerprint) in [("big.bin", "hello", sha256), ("small.json", "hello", gitSHA1),
                                           ("cut.bin", "hel", sha256), ("cut.json", "hel", gitSHA1)] {
@@ -102,6 +123,16 @@ final class SpeechModelFilesTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: notes.path).sorted(),
                        ["big.bin.metadata", "small.json.metadata"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 4)
+    }
+
+    func testRepairRemovesOnlyDamagedParakeetFiles() throws {
+        let sha256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"   // "hello"
+        let folder = files.modelFolder("parakeet-ultra")
+        for (name, text) in [("good.bin", "hello"), ("cut.bin", "hellx"), ("unknown.bin", "mine")] {
+            try write(text, to: folder.appendingPathComponent(name))
+        }
+        files.removeDamagedFiles(of: "parakeet-ultra", fingerprints: ["good.bin": sha256, "cut.bin": sha256, "gone.bin": sha256])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["good.bin", "unknown.bin"])
     }
 
     // MARK: - Order of loading and downloading
@@ -171,21 +202,21 @@ final class SpeechModelFilesTests: XCTestCase {
     // MARK: - Settings list
 
     func testModelsOnThisMacAreListedEvenIfNotOffered() {
-        XCTAssertEqual(WhisperModelList.names(offered: ["base", "small"], onThisMac: ["small", "old-one"]),
-                       ["base", "small", "old-one"])
+        XCTAssertEqual(SpeechModelList.names(offeredWhisper: ["base", "small"], onThisMac: ["small", "old-one"]),
+                       ["parakeet-ultra", "base", "small", "old-one"])
     }
 
     func testRefreshingTheListKeepsDownloadsAndErrors() {
-        let half = WKModelStatus.downloading(fractionCompleted: 0.5)
-        XCTAssertEqual(WhisperModelList.status(previous: nil, isOnThisMac: true), .ready)
-        XCTAssertEqual(WhisperModelList.status(previous: .ready, isOnThisMac: false), .notDownloaded)
-        XCTAssertEqual(WhisperModelList.status(previous: half, isOnThisMac: true), half)
-        XCTAssertEqual(WhisperModelList.status(previous: .error("x"), isOnThisMac: false), .error("x"))
-        XCTAssertEqual(WhisperModelList.status(previous: .error("x"), isOnThisMac: true), .ready)
+        let half = SpeechModelStatus.downloading(fractionCompleted: 0.5)
+        XCTAssertEqual(SpeechModelList.status(previous: nil, isOnThisMac: true), .ready)
+        XCTAssertEqual(SpeechModelList.status(previous: .ready, isOnThisMac: false), .notDownloaded)
+        XCTAssertEqual(SpeechModelList.status(previous: half, isOnThisMac: true), half)
+        XCTAssertEqual(SpeechModelList.status(previous: .error("x"), isOnThisMac: false), .error("x"))
+        XCTAssertEqual(SpeechModelList.status(previous: .error("x"), isOnThisMac: true), .ready)
     }
 
     func testEachRowSaysWhereTheModelIs() {
-        XCTAssertEqual(WKModelInfo(id: "a", status: .ready, sizeMB: 1).locationText, "On this Mac")
-        XCTAssertEqual(WKModelInfo(id: "a", status: .notDownloaded, sizeMB: 1).locationText, "Needs downloading")
+        XCTAssertEqual(SpeechModelInfo(id: "a", status: .ready, sizeMB: 1).locationText, "On this Mac")
+        XCTAssertEqual(SpeechModelInfo(id: "a", status: .notDownloaded, sizeMB: 1).locationText, "Needs downloading")
     }
 }

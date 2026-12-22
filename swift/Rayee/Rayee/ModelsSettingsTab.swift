@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct ModelsSettingsTab: View {
-    @ObservedObject private var modelManager = WhisperKitModelManager.shared
+    @ObservedObject private var modelManager = SpeechModelStore.shared
     @ObservedObject private var languages = LivePreviewLanguages.shared
     @ObservedObject private var settings = SettingsManager.shared
 
@@ -24,15 +24,15 @@ struct ModelsSettingsTab: View {
 
     // MARK: - Model List
 
-    private var featuredModels: [WKModelInfo] {
-        let names = WhisperModelCatalog.featured(
-            recommended: WhisperModelCatalog.recommended,
+    private var featuredModels: [SpeechModelInfo] {
+        let names = SpeechModelCatalog.featured(
+            bestWhisper: WhisperModelCatalog.best,
             selected: modelManager.selectedModelName,
             available: modelManager.models.map(\.id))
         return names.compactMap { name in modelManager.models.first { $0.id == name } }
     }
 
-    private var otherModels: [WKModelInfo] {
+    private var otherModels: [SpeechModelInfo] {
         let featured = Set(featuredModels.map(\.id))
         return modelManager.models.filter { !featured.contains($0.id) }
     }
@@ -96,12 +96,12 @@ struct ModelsSettingsTab: View {
         }
     }
 
-    // MARK: - Whisper
+    // MARK: - Downloaded models
 
-    private func row(for model: WKModelInfo) -> some View {
+    private func row(for model: SpeechModelInfo) -> some View {
         ModelRow(
-            name: "Whisper \(model.displayName)",
-            description: modelDescription(model),
+            name: model.displayName,
+            description: SpeechModelCatalog.description(for: model.id),
             sizeText: "\(model.formattedSize) · \(model.locationText)",
             isActive: modelManager.selectedModelName == model.id,
             status: rowStatus(model),
@@ -112,7 +112,7 @@ struct ModelsSettingsTab: View {
 
     // MARK: - Status & Actions
 
-    private func rowStatus(_ model: WKModelInfo) -> ModelRowStatus {
+    private func rowStatus(_ model: SpeechModelInfo) -> ModelRowStatus {
         switch model.status {
         case .notDownloaded:
             return .notDownloaded
@@ -125,28 +125,22 @@ struct ModelsSettingsTab: View {
         }
     }
 
-    private func canDelete(_ model: WKModelInfo) -> Bool {
+    private func canDelete(_ model: SpeechModelInfo) -> Bool {
         if case .ready = model.status {
             return modelManager.selectedModelName != model.id
         }
         return false
     }
 
-    private func handleUse(_ model: WKModelInfo) {
+    private func handleUse(_ model: SpeechModelInfo) {
         if case .ready = model.status {
             AppState.shared.useSpeechModel(model.id)
         } else {
-            modelManager.downloadModel(model.id)
+            AppState.shared.downloadAndUseSpeechModel(model.id)
         }
     }
 
-    private func handleDelete(_ model: WKModelInfo) {
+    private func handleDelete(_ model: SpeechModelInfo) {
         modelManager.deleteModel(model.id)
-    }
-
-    // MARK: - Description Helper
-
-    private func modelDescription(_ model: WKModelInfo) -> String {
-        WhisperModelCatalog.description(for: model.id)
     }
 }

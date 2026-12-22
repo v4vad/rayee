@@ -4,10 +4,10 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 ## One dictation, start to finish
 
-1. **Hotkey.** `HotkeyManager` listens system-wide (Option+Space by default). Pressing it again stops. It works while the speech model is loading or has failed: recording starts at once.
+1. **Hotkey.** `HotkeyManager` listens system-wide (Option+Space by default). Pressing it again stops. It works while the speech model is loading, resting or has failed: recording starts at once.
 2. **Recording.** `AudioRecorder` captures 16 kHz mono Float32. The recorder opens at once; the start sound and the red dot follow when the first audio arrives. It keeps the last 2 s from before speech is detected, so soft first words aren't lost. It stops by itself after the user has been quiet for the chosen time (default 30 s, slider 5–60 s), or at 5 minutes.
 3. **Live preview** (optional, on by default). `LiveTranscriber` feeds the same audio to Apple's on-device recognizer and shows draft words in the recorder. See the rules below.
-4. **Transcription.** The chosen speech model turns the audio into text: a Whisper model, or Apple's recognizer. If the Whisper model can't (not loaded, still loading, failed), Apple's text is used. `DictationTranscription` decides.
+4. **Transcription.** The chosen speech model turns the audio into text: Parakeet, a Whisper model, or Apple's recognizer. If a downloaded model can't (not loaded, failed, or still loading 1 s after you stop), Apple's text is used. `DictationTranscription` decides.
 5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: the recorder closes and nothing is saved.
 6. **Delivery.** `PasteTargetDetector` decides: if there's a text field, `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. `DeliveryLine` pastes one dictation at a time, in the order spoken. Otherwise the recorder shows a Copy card.
 7. **History.** The tidied text is saved in SQLite at `~/.rayee/history.db`, with the model that really wrote it. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
@@ -15,10 +15,15 @@ What happens on each dictation, the rules each part must keep, and the decisions
 ## Rules that must hold
 
 **Which text is used**
-- Whisper chosen and working: Whisper's text, even when it's empty. Empty means nothing was said, not a failure.
-- Whisper chosen but unable to run: the words Apple already heard live. Only with live words off, or if Apple stopped early, does Apple go over the recorded audio.
-- Apple chosen: Apple's text, with no fallback. No Whisper model is loaded or downloaded.
+- Parakeet or Whisper chosen and working: its text, even when it's empty. Empty means nothing was said, not a failure.
+- Chosen but unable to run, or not loaded within 1 s of the recording's end: the words Apple already heard live. Only with live words off, or if Apple stopped early, does Apple go over the recorded audio.
+- Apple chosen: Apple's text, with no fallback. No other model is loaded or downloaded.
 - Neither can work: the recorder says so and offers Try Again, which reloads the model and gets Apple's language files.
+
+**The model in memory** (`SpeechModelManager`)
+- Only the chosen model is ever loaded, and never two at once. macOS can't stop preparing a model halfway, so after a switch the new one waits until the old one is really gone.
+- It loads when Rayee starts and leaves memory after 15 minutes without a dictation. A recording brings it back and never waits for it. That usually takes 0.1 s (Parakeet) to 1.4 s (Whisper turbo), but macOS sometimes needs 10 to 30 s to prepare a model again (over 2 minutes for turbo). Then Apple writes that dictation, and the load finishes for the next one.
+- Resting, and coming back from it, count as ready: no warning, no "loading", and no activity that would hold back an update.
 
 **Starting the microphone** (`MicrophoneStart` has the rules, `MicrophoneStandby` does the work)
 - While idle, the microphone is made ready but never turned on: no orange indicator and no idle work. Only with permission already given, and only for built-in and cabled microphones. A Bluetooth headset could switch to call mode and an iPhone could wake up, so those, and software microphones, are set up when the shortcut is pressed.
@@ -36,7 +41,7 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 **Live preview**
 - Apple's recognizer **crashes the app if it gets Float32 audio.** Always convert to `SpeechAnalyzer.bestAvailableAudioFormat` (16 kHz mono Int16 on the user's Mac).
-- With a working Whisper model it's a preview only: it never changes what's pasted, and stopping, pasting and cancelling never wait for it.
+- With a working Parakeet or Whisper model it's a preview only: it never changes what's pasted, and stopping, pasting and cancelling never wait for it.
 - If it fails, isn't available, or the language isn't supported, dictation works exactly as without it. Failures are logged, never shown.
 - It uses the audio Rayee already records, tapped before speech detection, and never opens the microphone a second time.
 - At most 3 lines show. The recorder grows one line at a time and never shrinks while recording, so it doesn't jitter.
@@ -61,9 +66,13 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 ## Models
 
-- **Where they live:** `~/.rayee/whisperkit_models`. A Whisper model needs two parts there: its own folder and a tokenizer (`models/openai/<name>`). `SpeechModelFiles` decides whether both are whole; a download that stopped partway counts as missing.
-- **Loading:** a complete model loads from disk with no network request. Rayee goes online only for a missing part, or once to repair files that fail to load. It never deletes a model by itself.
-- **Speech:** Whisper large-v3 turbo (632 MB) on Macs WhisperKit supports it on (M2 and later); WhisperKit's own default elsewhere. Installs from before v0.9 that never picked a model stay on `small`, so nobody gets a surprise download.
+- **Where they live:** `~/.rayee`. Parakeet is one folder, `fluidaudio_models/parakeet-ultra`. A Whisper model needs two parts in `whisperkit_models`: its own folder and a tokenizer (`models/openai/<name>`). `SpeechModelFiles` decides whether a model is whole; a download that stopped partway counts as missing.
+- **Loading:** a complete model loads from disk with no network request. Rayee goes online only for a missing part, or once to repair files that fail to load. It never deletes a model by itself, only a damaged file it is about to download again.
+- **Recommended:** Parakeet Ultra (632 MB), the default for new installs. Existing installs keep the model they have, so nobody gets a surprise download.
+- **Languages:** Parakeet knows English and 24 other European languages. It has no Telugu; Whisper does.
+- **Memory** (measured on an M4 Pro, whole app): Parakeet 670 MB loaded, about 58 MB resting. Whisper small 563 MB and 56 MB.
+- **Adding another FluidAudio model:** add a case to `FluidAudioModel`; the compiler points to the rest.
+- **FluidAudio's network use:** it only reads from huggingface.co, when Rayee downloads or repairs a model. Loading uses `loadLocal`, which has no network code. Its logging is switched off, because it can include dictated text.
 
 ## Updates
 
@@ -74,13 +83,16 @@ Sparkle reads `appcast.xml` from the `main` branch. A downloaded update installs
 | Decision | Why |
 |---|---|
 | Apple's recognizer for the preview, the chosen model for the pasted text | Apple's is fast and runs in its own process (about 10 MB extra for Rayee). |
-| Apple's recognizer is a choice, and the fallback for Whisper | The user always gets their words, and Rayee can stay light with no model of its own. No model is removed because another does better. |
+| Apple's recognizer is a choice, and the fallback for the others | The user always gets their words, and Rayee can stay light with no model of its own. No model is removed because another does better. |
+| Parakeet Ultra is the recommended model (Dec 2026) | In our test on Indian-accented English it got 3.7% of words wrong (Whisper small 8.5%, turbo 5.1%), wrote nothing on silence, and took about 0.05 s for 8 s of speech. Cohere Nano was as accurate with better punctuation, but was two weeks old and marked beta. |
+| Dictionary words don't reach Parakeet | Tested on 100 computer-voice clips. The library's built-in word boost got 32 of 50 names right with and without it, and changed ordinary words ("Bangles" to "Bengals", "My cook" to "May cook"). Its other method needs a second model of about 100 MB. |
+| FluidAudio is linked without its text-to-speech, speaker and number-formatting parts | Its package "traits" are empty in the Xcode project. Keep them so, or the app grows. Release builds also strip debug symbols. |
 | Telugu preview shows English letters; the paste is Telugu script | That's what Apple returns. Revisit after real Telugu use. |
 | Apple's language is a setting (default English (India)) | Apple's recognizer needs one language per recording; Whisper still detects the language by itself. |
 | No "stop at a natural pause" | The user pauses to think. They stop with the hotkey. |
 | No fast-mode switch | WhisperKit already decodes greedily; the switch could do nothing. |
 | No AI clean-up (Smart Dictation removed, Dec 2026) | In the user's history it changed nothing or only punctuation 78% of the time, and at least 9 of 446 results were badly wrong (it answered the dictation or made up text). Fixed rules are predictable, and the app is far smaller. |
-| WhisperKit and Sparkle follow releases (from 1.2.0 and 2.11.0, below the next major version) | A fresh checkout may pick up a newer minor release, so read its notes for changed defaults. We keep WhisperKit 1.2.0's own: quiet, uncertain stretches now count as silence, and speech that starts late in a window is kept. |
+| WhisperKit, Sparkle and FluidAudio follow releases (from 1.2.0, 2.11.0 and 0.18.8, below the next major version) | A fresh checkout may pick up a newer minor release, so read its notes for changed defaults. We keep WhisperKit 1.2.0's own: quiet, uncertain stretches now count as silence, and speech that starts late in a window is kept. |
 | No log file | The user felt a log "might seem shady". |
 | Rejected: trimming trailing silence before transcription, changing the clipboard backup | User decisions. |
 | Never make the user grant microphone or Accessibility again | Test builds signed differently count as a new app to macOS, so avoid them on the user's Mac. |
