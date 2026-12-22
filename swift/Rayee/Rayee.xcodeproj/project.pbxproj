@@ -50,6 +50,8 @@
 		A10005F0001 /* LivePreviewLanguages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10005F0000 /* LivePreviewLanguages.swift */; };
 		A1000FF0001 /* DictationDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000FF0000 /* DictationDelivery.swift */; };
 		A10000A0001 /* TranscriptTidy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000A0000 /* TranscriptTidy.swift */; };
+		A10000B0001 /* SpeechModelFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000B0000 /* SpeechModelFiles.swift */; };
+		A10000C0001 /* SpeechModelChoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000C0000 /* SpeechModelChoice.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -108,6 +110,8 @@
 		A10005F0000 /* LivePreviewLanguages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePreviewLanguages.swift; sourceTree = "<group>"; };
 		A1000FF0000 /* DictationDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationDelivery.swift; sourceTree = "<group>"; };
 		A10000A0000 /* TranscriptTidy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTidy.swift; sourceTree = "<group>"; };
+		A10000B0000 /* SpeechModelFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelFiles.swift; sourceTree = "<group>"; };
+		A10000C0000 /* SpeechModelChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelChoice.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -172,6 +176,8 @@
 				A1000530000 /* VocabularySettingsTab.swift */,
 				A1000400000 /* HotkeyPickerView.swift */,
 				A1000520000 /* UpdateManager.swift */,
+				A10000C0000 /* SpeechModelChoice.swift */,
+				A10000B0000 /* SpeechModelFiles.swift */,
 				A10000A0000 /* TranscriptTidy.swift */,
 				A1000FF0000 /* DictationDelivery.swift */,
 				A10005F0000 /* LivePreviewLanguages.swift */,
@@ -348,6 +354,8 @@
 				A1000530001 /* VocabularySettingsTab.swift in Sources */,
 				A1000400001 /* HotkeyPickerView.swift in Sources */,
 				A1000520001 /* UpdateManager.swift in Sources */,
+				A10000C0001 /* SpeechModelChoice.swift in Sources */,
+				A10000B0001 /* SpeechModelFiles.swift in Sources */,
 				A10000A0001 /* TranscriptTidy.swift in Sources */,
 				A1000FF0001 /* DictationDelivery.swift in Sources */,
 				A10005F0001 /* LivePreviewLanguages.swift in Sources */,
@@ -649,15 +657,15 @@
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 2.0.0;
+				minimumVersion = 2.11.0;
 			};
 		};
 		AD16A4DA2FA7699500901CBD /* XCRemoteSwiftPackageReference "argmax-oss-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/argmaxinc/argmax-oss-swift";
 			requirement = {
-				kind = revision;
-				revision = c9cf2033012c900d1b15a2f3f423c2901cbbf40d;
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.2.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

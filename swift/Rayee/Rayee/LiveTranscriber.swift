@@ -2,8 +2,8 @@
 //  LiveTranscriber.swift
 //  Rayee
 //
-//  Shows draft words while the user speaks, using Apple's on-device SpeechAnalyzer.
-//  Preview only: the pasted text still comes from WhisperKit. Failures are logged, never shown.
+//  Apple's on-device recognizer (SpeechAnalyzer): draft words while the user speaks, and the final
+//  text when Apple's is the model that writes the dictation. It needs no permission of its own.
 //
 
 import Foundation
@@ -29,10 +29,37 @@ actor LivePreviewPreparer {
     static let shared = LivePreviewPreparer()
 
     /// Apple keeps its speech model loaded while Rayee runs. It lives in a macOS process, not Rayee's memory.
-    static let options = SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .processLifetime)
+    /// Not for recorded audio, which is rarely needed: then the model goes away again.
+    static func options(for use: AppleSpeechUse) -> SpeechAnalyzer.Options {
+        SpeechAnalyzer.Options(
+            priority: .userInitiated, modelRetention: use == .recordedAudio ? .whileInUse : .processLifetime)
+    }
 
-    static func makeTranscriber(_ locale: Locale) -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
+    /// `fastResults` shows words sooner but makes them less accurate, so only the preview uses it.
+    static func makeTranscriber(_ locale: Locale, for use: AppleSpeechUse) -> SpeechTranscriber {
+        var reporting: Set<SpeechTranscriber.ReportingOption> = []
+        if use.showsWords { reporting.insert(.volatileResults) }
+        if use == .preview { reporting.insert(.fastResults) }
+        return SpeechTranscriber(
+            locale: locale, transcriptionOptions: [], reportingOptions: reporting, attributeOptions: [])
+    }
+
+    /// Whether a language's speech files can be used now. macOS shares them between apps but says
+    /// "not installed" until an app reserves the language, so files already on this Mac are reserved here.
+    /// Never downloads.
+    static func claimIfOnThisMac(_ locale: Locale) async -> Bool {
+        let modules: [any SpeechModule] = [makeTranscriber(locale, for: .preview)]
+        if await AssetInventory.status(forModules: modules) == .installed { return true }
+        let name = locale.identifier(.bcp47)
+        guard await SpeechTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == name }) else {
+            return false
+        }
+        do {
+            try await AssetInventory.reserve(locale: locale)
+        } catch {
+            AppLogger.log("Couldn't reserve \(name): \(error)", category: "live")
+        }
+        return await AssetInventory.status(forModules: modules) == .installed
     }
 
     private var ready: [String: LivePreviewSetup] = [:]
@@ -49,8 +76,8 @@ actor LivePreviewPreparer {
             AppLogger.log("Live preview off: language \(languageIdentifier) not supported", category: "live")
             return nil
         }
-        let modules: [any SpeechModule] = [Self.makeTranscriber(locale)]
-        let installed = await AssetInventory.status(forModules: modules) == .installed
+        let modules: [any SpeechModule] = [Self.makeTranscriber(locale, for: .preview)]
+        let installed = await Self.claimIfOnThisMac(locale)
         guard LivePreviewGate.shouldRun(
             isAvailable: SpeechTranscriber.isAvailable, supportedLocale: supported, installed: installed
         ) else {
@@ -70,7 +97,8 @@ actor LivePreviewPreparer {
     func warmUp(languageIdentifier: String) async {
         guard !warmed.contains(languageIdentifier),
               let setup = await setup(for: languageIdentifier) else { return }
-        let analyzer = SpeechAnalyzer(modules: [Self.makeTranscriber(setup.locale)], options: Self.options)
+        let analyzer = SpeechAnalyzer(
+            modules: [Self.makeTranscriber(setup.locale, for: .preview)], options: Self.options(for: .preview))
         do {
             try await analyzer.prepareToAnalyze(in: setup.format)
             warmed.insert(languageIdentifier)
@@ -93,6 +121,7 @@ final class LiveTranscriber: @unchecked Sendable {
     var onTranscript: ((LiveTranscript) -> Void)?
 
     private let languageIdentifier: String
+    private let use: AppleSpeechUse
     /// When the recording started, for the "first words after" log line
     private let startedAt = Date()
 
@@ -106,12 +135,15 @@ final class LiveTranscriber: @unchecked Sendable {
     private var setupTask: Task<Void, Never>?
     private var resultsTask: Task<Void, Never>?
     private var analyzer: SpeechAnalyzer?
+    private var latest = LiveTranscript()
+    private var heardEverything = false
 
-    init(languageIdentifier: String) {
+    init(languageIdentifier: String, use: AppleSpeechUse) {
         self.languageIdentifier = languageIdentifier
-        // About 60 s of 100 ms buffers, so a stalled recognizer can't grow memory without limit
-        (rawStream, rawContinuation) = AsyncStream<AVAudioPCMBuffer>.makeStream(
-            bufferingPolicy: .bufferingNewest(600))
+        self.use = use
+        // Unlimited, so no words are dropped if the recognizer is slow to start.
+        // A recording ends after 5 minutes, which is at most 20 MB.
+        (rawStream, rawContinuation) = AsyncStream<AVAudioPCMBuffer>.makeStream()
     }
 
     /// Returns immediately; the setup runs in a task.
@@ -130,7 +162,27 @@ final class LiveTranscriber: @unchecked Sendable {
         rawContinuation.yield(buffer)
     }
 
-    /// Fire-and-forget and idempotent.
+    /// Call when the recording is over: waits until the recognizer has settled every word, including the
+    /// last ones, and returns the whole text. Gives up after `timeout` seconds with what it has.
+    func finish(timeout: TimeInterval) async -> AppleSpeechResult {
+        rawContinuation.finish()
+        let work = lock.withLock { setupTask }
+        if let work {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let first = FirstCaller()
+                Task { await work.value; if first.claim() { done.resume() } }
+                Task { try? await Task.sleep(for: .seconds(timeout)); if first.claim() { done.resume() } }
+            }
+        }
+        let result: AppleSpeechResult = lock.withLock {
+            let text = latest.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return heardEverything ? .complete(text) : .partial(text)
+        }
+        stop()
+        return result
+    }
+
+    /// Fire-and-forget and idempotent. Drops whatever is still being worked out.
     func stop() {
         lock.lock()
         guard !isStopped else { lock.unlock(); return }
@@ -166,7 +218,7 @@ final class LiveTranscriber: @unchecked Sendable {
                 stop()
                 return
             }
-            let transcriber = LivePreviewPreparer.makeTranscriber(setup.locale)
+            let transcriber = LivePreviewPreparer.makeTranscriber(setup.locale, for: use)
             let modules: [any SpeechModule] = [transcriber]
             let targetFormat = setup.format
 
@@ -179,7 +231,7 @@ final class LiveTranscriber: @unchecked Sendable {
             }
 
             let (inputStream, inputContinuation) = AsyncStream<AnalyzerInput>.makeStream()
-            let analyzer = SpeechAnalyzer(modules: modules, options: LivePreviewPreparer.options)
+            let analyzer = SpeechAnalyzer(modules: modules, options: LivePreviewPreparer.options(for: use))
 
             lock.lock()
             if isStopped {
@@ -229,12 +281,19 @@ final class LiveTranscriber: @unchecked Sendable {
                 }
             }
             inputContinuation.finish()
+            guard !stopped else { return }
+
+            // The recording is over: settle the last words instead of dropping them
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            await results.value
+            lock.withLock { if !isStopped { heardEverything = true } }
         } catch {
             fail(error)
         }
     }
 
     private func deliver(_ transcript: LiveTranscript) {
+        lock.withLock { latest = transcript }
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.stopped else { return }
             self.onTranscript?(transcript)
@@ -256,7 +315,42 @@ final class LiveTranscriber: @unchecked Sendable {
     }
 }
 
+/// Lets only the first of several callers through.
+private final class FirstCaller: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            defer { claimed = true }
+            return !claimed
+        }
+    }
+}
+
 extension LiveTranscriber {
+    /// Runs Apple's recognizer over a finished recording (16 kHz mono).
+    static func transcribe(_ samples: [Float], languageIdentifier: String) async throws -> String {
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: Config.audioSampleRate, channels: 1, interleaved: false)
+        else { throw SpeechUnavailableError.apple }
+        let transcriber = LiveTranscriber(languageIdentifier: languageIdentifier, use: .recordedAudio)
+        transcriber.start()
+        let chunk = Int(Config.audioSampleRate)
+        for start in stride(from: 0, to: samples.count, by: chunk) {
+            let part = samples[start..<min(start + chunk, samples.count)]
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)),
+                  let channel = buffer.floatChannelData?[0] else { throw SpeechUnavailableError.apple }
+            buffer.frameLength = buffer.frameCapacity
+            part.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: part.count) }
+            transcriber.append(buffer)
+        }
+        guard case .complete(let text) = await transcriber.finish(timeout: Config.appleRecordingTimeout) else {
+            throw SpeechUnavailableError.apple
+        }
+        return text
+    }
+
     /// Converts a Rayee buffer (16 kHz mono Float32) to the format Apple's recognizer needs.
     static func convertForAnalyzer(
         _ buffer: AVAudioPCMBuffer,

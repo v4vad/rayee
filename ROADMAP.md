@@ -7,12 +7,17 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 ## Next update (not released yet)
 
 - **Smart Dictation (the AI clean-up) removed**, so the app is much smaller. Simple fixed rules now add the first capital and final full stop, and drop tags like `[BLANK_AUDIO]`. Why: [docs/how-it-works.md](docs/how-it-works.md).
+- **Apple's recognizer is a speech model you can choose**, and it fills in when a Whisper model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
+- **Starts without the internet:** a model that's on the Mac loads from disk. Settings lists what's on this Mac when offline too.
+- **Whisper loads when Rayee starts**, not at the first dictation, so the first one is faster but memory is used from the start. Unloading when idle is being measured separately.
+- **Fixed:** a small memory leak with every key pressed. WhisperKit 1.2.0 and Sparkle 2.11.0.
 
 ## Known issues
 
 - **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
 - **"Pasted" can flash briefly** at the start of a new recording.
-- **Preview language only downloads after Settings → Recording is opened.** On a Mac whose system language isn't English, there's no live preview until then.
+- **Apple's language isn't downloaded by itself on Macs that are already set up.** If it's missing, there are no live words and no fallback until Settings → Recording is opened or Try Again is pressed. New setups download it.
+- **Dictionary words don't reach Apple's recognizer**, only Whisper models.
 
 ## Hands-on checks
 

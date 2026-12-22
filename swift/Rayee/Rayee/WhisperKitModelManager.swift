@@ -17,6 +17,8 @@ struct WKModelInfo: Identifiable, Equatable {
             ? String(format: "%.1f GB", Double(sizeMB) / 1000.0)
             : "\(sizeMB) MB"
     }
+
+    var locationText: String { status == .ready ? "On this Mac" : "Needs downloading" }
 }
 
 enum WKModelStatus: Equatable {
@@ -98,16 +100,34 @@ enum WhisperModelCatalog {
     }
 }
 
+/// Which models Settings lists, and what each row says. Pure logic, so it can be unit-tested.
+enum WhisperModelList {
+    /// What Argmax offers for this Mac, plus anything else already downloaded.
+    static func names(offered: [String], onThisMac: Set<String>) -> [String] {
+        offered + onThisMac.subtracting(offered).sorted()
+    }
+
+    /// A download under way, or one that failed, keeps saying so when the list is refreshed.
+    static func status(previous: WKModelStatus?, isOnThisMac: Bool) -> WKModelStatus {
+        if case .downloading = previous { return previous! }
+        if isOnThisMac { return .ready }
+        if case .error = previous { return previous! }
+        return .notDownloaded
+    }
+}
+
 @MainActor
 class WhisperKitModelManager: ObservableObject {
     static let shared = WhisperKitModelManager()
 
     @Published var models: [WKModelInfo] = []
     @Published var selectedModelName: String = WhisperModelCatalog.recommended
-    @Published var isLoading = false
     @Published var errorMessage: String?
 
-    private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private let files = SpeechModelFiles(base: Config.whisperKitDownloadBase)
+    private var downloads: [String: Task<Void, Error>] = [:]
+    /// Hugging Face's list, asked for once per launch
+    private var latestOffered: [String]?
 
     private init() {
         selectedModelName = SettingsManager.shared.selectedWhisperKitModel
@@ -115,55 +135,98 @@ class WhisperKitModelManager: ObservableObject {
 
     // MARK: - Model Listing
 
+    /// Shows the models WhisperKit knows and the ones on this Mac at once, then asks Hugging Face
+    /// for the latest list. Offline, the first list simply stays.
     func refreshModels() async {
-        isLoading = true
-        errorMessage = nil
-
-        do {
-            let available = try await WhisperKit.fetchAvailableModels(downloadBase: Config.whisperKitDownloadBase)
-            let downloaded = downloadedModelNames()
-            models = available.map { name in
-                WKModelInfo(
-                    id: name,
-                    status: downloaded.contains(name) ? .ready : .notDownloaded,
-                    sizeMB: WhisperModelCatalog.estimatedSizeMB(for: name)
-                )
-            }
-        } catch {
-            errorMessage = "Failed to load models: \(error.localizedDescription)"
+        showModels(offered: latestOffered
+                   ?? ModelUtilities.formatModelFiles(WhisperKit.recommendedModels().supported))
+        if latestOffered == nil {
+            latestOffered = try? await WhisperKit.fetchAvailableModels(downloadBase: files.base)
         }
+        if let latestOffered { showModels(offered: latestOffered) }
+    }
 
-        isLoading = false
+    private func showModels(offered: [String]) {
+        let onThisMac = files.completeModels()
+        models = WhisperModelList.names(offered: offered, onThisMac: onThisMac).map { name in
+            let previous = models.first { $0.id == name }?.status
+            return WKModelInfo(
+                id: name,
+                status: downloads[name] != nil && previous == nil
+                    ? .downloading(fractionCompleted: 0)
+                    : WhisperModelList.status(previous: previous, isOnThisMac: onThisMac.contains(name)),
+                sizeMB: WhisperModelCatalog.estimatedSizeMB(for: name)
+            )
+        }
     }
 
     // MARK: - Download
 
+    /// Settings' download button.
     func downloadModel(_ name: String) {
-        guard downloadTasks[name] == nil else { return }
+        Task { try? await download(name, repairing: false) }
+    }
 
+    /// Downloads whatever this model is missing: the model, its tokenizer, or both. When repairing, checks
+    /// every file and downloads damaged ones again. Asking twice for one model shares a single download;
+    /// cancelling the caller's task stops it (what's already here is kept, and used next time).
+    func download(_ name: String, repairing: Bool) async throws {
+        let task = downloads[name] ?? startDownload(name, repairing: repairing)
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func startDownload(_ name: String, repairing: Bool) -> Task<Void, Error> {
         updateStatus(name, .downloading(fractionCompleted: 0))
-
-        downloadTasks[name] = Task {
+        let files = files
+        let task = Task {
+            defer { downloads.removeValue(forKey: name) }
             do {
-                _ = try await WhisperKit.download(variant: name, downloadBase: Config.whisperKitDownloadBase) { [weak self] progress in
-                    guard let self else { return }
-                    Task { @MainActor in
-                        // Only publish when the whole-number percent moves, to avoid needless redraws
-                        let fraction = progress.fractionCompleted
-                        if let current = self.models.first(where: { $0.id == name }),
-                           case .downloading(let old) = current.status,
-                           !Self.progressChanged(from: old, to: fraction) {
-                            return
-                        }
-                        self.updateStatus(name, .downloading(fractionCompleted: fraction))
-                    }
+                try await Self.fetch(name, into: files, repairing: repairing) { [weak self] fraction in
+                    Task { @MainActor in self?.showProgress(name, fraction) }
                 }
+                guard files.isComplete(name) else { throw SpeechModelError.downloadIncomplete }
                 updateStatus(name, .ready)
             } catch {
-                updateStatus(name, .error(error.localizedDescription))
+                updateStatus(name, Task.isCancelled ? .notDownloaded : .error(error.localizedDescription))
+                throw error
             }
-            downloadTasks.removeValue(forKey: name)
         }
+        downloads[name] = task
+        return task
+    }
+
+    /// The download itself, outside the main actor. The small tokenizer comes first, so progress is the model's.
+    nonisolated static func fetch(
+        _ name: String, into files: SpeechModelFiles, repairing: Bool,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        if repairing { files.forgetDamagedFiles(of: name) }
+        if repairing || !files.isTokenizerComplete(for: name) {
+            _ = try await HubApiWrapper(downloadBase: files.base).snapshot(
+                from: HubApiWrapper.Repo(id: SpeechModelFiles.tokenizerRepo(for: name)),
+                matching: SpeechModelFiles.tokenizerDownloadFiles)
+        }
+        if repairing || !files.isModelComplete(name) {
+            _ = try await WhisperKit.download(variant: name, downloadBase: files.base) {
+                progress($0.fractionCompleted)
+            }
+        }
+    }
+
+    private func showProgress(_ name: String, _ fraction: Double) {
+        // Progress can arrive after the download ended; that must not bring the bar back
+        guard downloads[name] != nil else { return }
+        // Only publish when the whole-number percent moves, to avoid needless redraws
+        if let current = models.first(where: { $0.id == name }),
+           case .downloading(let old) = current.status,
+           !Self.progressChanged(from: old, to: fraction) {
+            return
+        }
+        updateStatus(name, .downloading(fractionCompleted: fraction))
     }
 
     /// Whether a new download fraction is worth publishing: the first value, a new whole-number
@@ -178,14 +241,13 @@ class WhisperKitModelManager: ObservableObject {
 
     func selectModel(_ name: String) {
         selectedModelName = name
-        UserDefaults.standard.set(name, forKey: "selectedWhisperKitModel")
+        SettingsManager.shared.selectedWhisperKitModel = name
     }
 
     // MARK: - Delete
 
     func deleteModel(_ name: String) {
-        let modelDir = whisperKitCacheBase()
-        let modelFolder = modelDir.appendingPathComponent(name)
+        let modelFolder = files.modelFolder(name)
 
         do {
             if FileManager.default.fileExists(atPath: modelFolder.path) {
@@ -206,28 +268,5 @@ class WhisperKitModelManager: ObservableObject {
         if let i = models.firstIndex(where: { $0.id == name }) {
             models[i].status = status
         }
-    }
-
-    /// Returns the base directory where WhisperKit caches downloaded models.
-    /// Layout: <base>/models/argmaxinc/whisperkit-coreml/<model-name>/
-    private func whisperKitCacheBase() -> URL {
-        let hub = HubApiWrapper(downloadBase: Config.whisperKitDownloadBase)
-        let repo = HubApiWrapper.Repo(id: "argmaxinc/whisperkit-coreml", type: .models)
-        return hub.localRepoLocation(repo)
-    }
-
-    private func downloadedModelNames() -> Set<String> {
-        let base = whisperKitCacheBase()
-        guard let contents = try? FileManager.default.contentsOfDirectory(
-            at: base,
-            includingPropertiesForKeys: [.isDirectoryKey]
-        ) else {
-            return []
-        }
-        return Set(
-            contents
-                .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
-                .map { $0.lastPathComponent }
-        )
     }
 }

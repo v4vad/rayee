@@ -30,6 +30,13 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] Switch it off: the recorder looks exactly as it does without the feature.
 - [ ] Telugu: the first download shows progress, the preview is in English letters, and the paste is in Telugu script.
 
+## Speech models
+
+- [ ] Settings → Speech Model → Apple → Use: dictate, and the last words are there. History says "Apple". Do it once with live words off.
+- [ ] Switch back to Whisper small, and press the shortcut right away while the menu-bar icon shows the arrow: recording starts at once and your words are pasted.
+- [ ] Turn off Wi-Fi, quit and reopen Rayee: Whisper still loads, and Settings → Speech Model lists it as "On this Mac".
+- [ ] Neither model available (for example, Apple's language set to one that isn't downloaded, offline, with a Whisper model that isn't on this Mac): the recorder explains it and "Try Again" is readable and works.
+
 ## Permissions and setup
 
 - [ ] Microphone turned off in System Settings: the error appears with "Open Settings".

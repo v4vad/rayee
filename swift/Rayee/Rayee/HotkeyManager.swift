@@ -84,13 +84,13 @@ class HotkeyManager: ObservableObject {
 
         // Create the event tap
         // Note: We capture 'self' weakly to avoid retain cycles
-        let callback: CGEventTapCallBack = { proxy, type, event, refcon in
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
             // Get the HotkeyManager instance from the refcon pointer
-            guard let refcon = refcon else { return Unmanaged.passRetained(event) }
+            guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
             let manager = Unmanaged<HotkeyManager>.fromOpaque(refcon).takeUnretainedValue()
 
             // Handle the event
-            return manager.handleEvent(proxy: proxy, type: type, event: event)
+            return manager.handleEvent(type: type, event: event)
         }
 
         // Try to create the tap — this is the definitive permission check.
@@ -162,19 +162,21 @@ class HotkeyManager: ObservableObject {
 
     // MARK: - Private Methods
 
-    /// Handle incoming keyboard events
-    private func handleEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    /// Handle incoming keyboard events. Runs inside the event tap.
+    /// Events that pass through are returned unretained: macOS holds its own reference to the event
+    /// and releases only that one (CGEventTypes.h), so an extra retain would leak every key press.
+    func handleEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         // If the tap gets disabled (system can do this), re-enable it
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let eventTap = eventTap {
                 CGEvent.tapEnable(tap: eventTap, enable: true)
             }
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
         }
 
         // Only process keyDown events
         guard type == .keyDown else {
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
         }
 
         // Get the pressed key code
@@ -223,7 +225,7 @@ class HotkeyManager: ObservableObject {
         }
 
         // Not our hotkey - let the event pass through
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 
     /// Called when the user changes the hotkey in Settings
