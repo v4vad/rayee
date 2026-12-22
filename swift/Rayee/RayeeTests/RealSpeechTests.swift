@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import Speech
 @testable import Rayee
 
 /// Runs the real speech models on real audio. Skipped unless RAYEE_REAL_SPEECH names a folder with
@@ -118,5 +119,57 @@ final class RealSpeechTests: XCTestCase {
         let damaged = await load(from: base)
         XCTAssertTrue(damaged.manager.isLoaded, damaged.manager.loadError ?? "")
         XCTAssertEqual(damaged.downloads, ["repair"])
+    }
+
+    // MARK: - Apple's recognizer
+
+    private let language = "en-IN"
+
+    /// Gives back the language this test app reserved
+    override func tearDown() async throws {
+        guard ProcessInfo.processInfo.environment["RAYEE_REAL_SPEECH"] != nil else { return }
+        for locale in await AssetInventory.reservedLocales { await AssetInventory.release(reservedLocale: locale) }
+    }
+
+    /// Feeds audio the way the microphone does. `speed` 1 is real time.
+    private func listen(_ samples: [Float], use: AppleSpeechUse, speed: Double) async throws
+        -> (result: AppleSpeechResult, firstWords: Double?, finishing: Double) {
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let transcriber = LiveTranscriber(languageIdentifier: language, use: use)
+        let start = Date()
+        nonisolated(unsafe) var firstWords: Double?
+        transcriber.onTranscript = { if firstWords == nil, !$0.isEmpty { firstWords = Date().timeIntervalSince(start) } }
+        transcriber.start()
+        for offset in stride(from: 0, to: samples.count, by: 1_600) {
+            let part = Array(samples[offset..<min(offset + 1_600, samples.count)])
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count))!
+            buffer.frameLength = buffer.frameCapacity
+            buffer.floatChannelData![0].update(from: part, count: part.count)
+            transcriber.append(buffer)
+            try await Task.sleep(for: .seconds(0.1 / speed))
+        }
+        let stopped = Date()
+        let result = await transcriber.finish(timeout: Config.appleFinishTimeout)
+        return (result, firstWords, Date().timeIntervalSince(stopped))
+    }
+
+    func testAppleKeepsTheLastWords() async throws {
+        await LivePreviewPreparer.shared.warmUp(languageIdentifier: language)
+        let samples = try speech()
+        for use in [AppleSpeechUse.preview, .dictation(showsWords: true), .dictation(showsWords: false)] {
+            let heard = try await listen(samples, use: use, speed: 1)
+            try report("Apple \(use), first words \(heard.firstWords ?? -1) s, finished in \(heard.finishing) s: \(heard.result)")
+            guard case .complete(let text) = heard.result else { return XCTFail("\(heard.result)") }
+            XCTAssertTrue(text.lowercased().contains("purple elephant"), text)
+            XCTAssertTrue(text.lowercased().contains("please move"), text)
+            if use.showsWords { XCTAssertNotNil(heard.firstWords) }
+        }
+    }
+
+    func testAppleReadsARecording() async throws {
+        let start = Date()
+        let text = try await LiveTranscriber.transcribe(try speech(), languageIdentifier: language)
+        try report("Apple, recorded audio, \(Date().timeIntervalSince(start)) s: \(text)")
+        XCTAssertTrue(text.lowercased().contains("purple elephant"), text)
     }
 }

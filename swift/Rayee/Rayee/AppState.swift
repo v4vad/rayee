@@ -47,11 +47,17 @@ class AppState: ObservableObject {
     /// Error message if something goes wrong
     @Published var errorMessage: String?
 
-    /// Whether WhisperKit model is loaded and ready
-    @Published var isWhisperReady: Bool = false
+    /// Whether the chosen speech model is loaded and ready
+    @Published var isSpeechModelReady: Bool = false
 
-    /// Whether WhisperKit model is currently loading
-    @Published var isWhisperLoading: Bool = false
+    /// Whether the chosen speech model is being downloaded or loaded
+    @Published var isSpeechModelLoading: Bool = false
+
+    /// The speech model in use
+    @Published private var speechModel = SpeechModelChoice(id: SettingsManager.shared.selectedWhisperKitModel)
+
+    /// The user picked Apple while its language was still missing; it becomes the model in use once downloaded
+    private var waitingForApple = false
 
     // MARK: - Dependencies
 
@@ -78,7 +84,7 @@ class AppState: ObservableObject {
         // Unit tests must not listen for the user's hotkey or load a model from ~/.rayee
         guard !Config.isRunningTests else { return }
         startHotkeyListening()
-        loadWhisperModel()
+        loadSpeechModel()
     }
 
     deinit {
@@ -100,10 +106,41 @@ class AppState: ObservableObject {
         transcriptionCoordinator.stopRecording()
     }
 
-    /// Load the WhisperKit model at startup
-    func loadWhisperModel() {
-        let modelName = SettingsManager.shared.selectedWhisperKitModel
-        Task { await WhisperKitManager.shared.loadModel(modelName) }
+    /// Get the chosen speech model ready: at startup, after a new choice, or to try again.
+    /// With Apple's chosen, no Whisper model is loaded or downloaded.
+    func loadSpeechModel() {
+        let choice = SpeechModelChoice(id: SettingsManager.shared.selectedWhisperKitModel)
+        speechModel = choice
+        Task { @MainActor in
+            let language = SettingsManager.shared.livePreviewLanguage
+            switch choice {
+            case .apple:
+                WhisperKitManager.shared.unload()
+                LivePreviewLanguages.shared.choose(language)
+            case .whisper(let name):
+                await WhisperKitManager.shared.loadModel(name)
+            }
+        }
+    }
+
+    /// Switch to another speech model that's already on this Mac
+    @MainActor
+    func useSpeechModel(_ id: String) {
+        waitingForApple = false
+        WhisperKitModelManager.shared.selectModel(id)
+        loadSpeechModel()
+    }
+
+    /// Switch to Apple's recognizer. If its language is missing, it's downloaded first and
+    /// the current model stays in use until then.
+    @MainActor
+    func useAppleSpeech() {
+        if LivePreviewLanguages.shared.state == .ready {
+            useSpeechModel(SpeechModelChoice.appleID)
+        } else {
+            waitingForApple = true
+            LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
+        }
     }
 
     /// Start listening for the global hotkey
@@ -131,27 +168,47 @@ class AppState: ObservableObject {
 
     // MARK: - Private Methods
 
+    private func speechModelChanged(_ readiness: SpeechModelReadiness) {
+        isSpeechModelReady = readiness.isReady
+        isSpeechModelLoading = readiness.isLoading
+        if readiness.isLoading {
+            if status != .recording && status != .transcribing { status = .loadingModels }
+        } else if readiness.isReady && status == .loadingModels {
+            status = .ready
+        }
+    }
+
+    private func appleSpeechBecameReady() {
+        guard !Config.isRunningTests else { return }
+        if waitingForApple {
+            MainActor.assumeIsolated { useSpeechModel(SpeechModelChoice.appleID) }
+        }
+        if speechModel == .apple {
+            // Keep it loaded, so words come sooner
+            let language = SettingsManager.shared.livePreviewLanguage
+            Task { await LivePreviewPreparer.shared.warmUp(languageIdentifier: language) }
+        }
+    }
+
     /// Set up Combine bindings to observe child components
     private func setupBindings() {
-        // Observe WhisperKitManager — model loading state.
-        // WhisperKitManager is @MainActor isolated, so its publishers must be
-        // subscribed on the main actor. We schedule this after init completes.
+        // Observe the speech models. Their publishers are main-actor isolated, so they're
+        // subscribed to on the main actor. We schedule this after init completes.
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            WhisperKitManager.shared.$isLoaded
-                .sink { [weak self] loaded in
-                    self?.isWhisperReady = loaded
-                    if loaded && self?.status == .loadingModels {
-                        self?.status = .ready
-                    }
-                }
+            let whisper = WhisperKitManager.shared
+            let languages = LivePreviewLanguages.shared
+            Publishers.CombineLatest4(whisper.$isLoaded, whisper.$isLoading, languages.$state, self.$speechModel)
+                .map { SpeechModelReadiness(choice: $3, whisperLoaded: $0, whisperLoading: $1, apple: $2) }
+                .removeDuplicates()
+                .sink { [weak self] in self?.speechModelChanged($0) }
                 .store(in: &self.cancellables)
 
-            WhisperKitManager.shared.$isLoading
-                .sink { [weak self] loading in
-                    self?.isWhisperLoading = loading
-                    if loading { self?.status = .loadingModels }
-                }
+            languages.$state
+                .removeDuplicates()
+                .filter { $0 == .ready }
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.appleSpeechBecameReady() }
                 .store(in: &self.cancellables)
         }
 

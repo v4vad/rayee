@@ -9,12 +9,17 @@ import SwiftUI
 
 struct ModelsSettingsTab: View {
     @ObservedObject private var modelManager = WhisperKitModelManager.shared
+    @ObservedObject private var languages = LivePreviewLanguages.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     @State private var showAll = false
 
     var body: some View {
         modelListView
-            .task { await modelManager.refreshModels() }
+            .task {
+                await languages.check(settings.livePreviewLanguage)
+                await modelManager.refreshModels()
+            }
     }
 
     // MARK: - Model List
@@ -35,9 +40,10 @@ struct ModelsSettingsTab: View {
     private var modelListView: some View {
         Form {
             Section {
+                appleRow
                 ForEach(featuredModels) { row(for: $0) }
             } footer: {
-                Text("Turns your voice into text, on this Mac. Bigger models are more accurate but take more space.")
+                Text("Turns your voice into text, on this Mac. Bigger Whisper models are more accurate but take more space. Apple's language is set in Recording.")
             }
 
             if !otherModels.isEmpty {
@@ -62,9 +68,38 @@ struct ModelsSettingsTab: View {
         .formStyle(.grouped)
     }
 
+    // MARK: - Apple
+
+    private var appleRow: some View {
+        let language = Locale.current.localizedString(forIdentifier: settings.livePreviewLanguage)
+            ?? settings.livePreviewLanguage
+        return ModelRow(
+            name: "Apple",
+            description: "Built into macOS, light and fast",
+            sizeText: "\(language) · \(languages.state == .ready ? "On this Mac" : "Needs downloading")",
+            isActive: modelManager.selectedModelName == SpeechModelChoice.appleID,
+            status: appleStatus,
+            onUse: { AppState.shared.useAppleSpeech() },
+            onDelete: nil
+        )
+    }
+
+    private var appleStatus: ModelRowStatus {
+        switch languages.state {
+        case .checking: return .loading
+        case .needsDownload: return .notDownloaded
+        case .downloading(let fraction): return .downloading(progress: fraction > 0 ? fraction * 100 : nil)
+        case .ready: return .ready
+        case .unsupported: return .error("Apple's recognizer doesn't know this language. Pick another in Recording.")
+        case .failed(let message): return .error(message)
+        }
+    }
+
+    // MARK: - Whisper
+
     private func row(for model: WKModelInfo) -> some View {
         ModelRow(
-            name: model.displayName,
+            name: "Whisper \(model.displayName)",
             description: modelDescription(model),
             sizeText: "\(model.formattedSize) · \(model.locationText)",
             isActive: modelManager.selectedModelName == model.id,
@@ -98,8 +133,7 @@ struct ModelsSettingsTab: View {
 
     private func handleUse(_ model: WKModelInfo) {
         if case .ready = model.status {
-            modelManager.selectModel(model.id)
-            AppState.shared.loadWhisperModel()
+            AppState.shared.useSpeechModel(model.id)
         } else {
             modelManager.downloadModel(model.id)
         }

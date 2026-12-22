@@ -2,16 +2,16 @@
 //  RecordingSettingsTab.swift
 //  Rayee
 //
-//  Settings → Recording: when recording stops by itself.
+//  Settings → Recording: live words, Apple's language, and when recording stops by itself.
 //
 
 import SwiftUI
 
 struct RecordingSettingsTab: View {
     @ObservedObject var settings = SettingsManager.shared
-    @StateObject private var languages = LivePreviewLanguages()
+    @ObservedObject private var languages = LivePreviewLanguages.shared
 
-    /// True when Apple can't show live words for the chosen language (checked once the list has loaded)
+    /// True when Apple can't recognize the chosen language (checked once the list has loaded)
     private var previewUnsupported: Bool {
         guard languages.hasLoaded else { return false }
         return !languages.isAvailable || !languages.options.contains { $0.id == settings.livePreviewLanguage }
@@ -21,37 +21,40 @@ struct RecordingSettingsTab: View {
         Form {
             Section {
                 Toggle("Show words while I speak", isOn: $settings.livePreviewEnabled)
-                if settings.livePreviewEnabled {
-                    HStack {
-                        Picker("Preview language", selection: $settings.livePreviewLanguage) {
-                            // Keep the saved choice selectable even if it isn't in the list
-                            if !languages.options.contains(where: { $0.id == settings.livePreviewLanguage }) {
-                                Text(settings.livePreviewLanguage).tag(settings.livePreviewLanguage)
-                            }
-                            ForEach(languages.options) { option in
-                                Text(option.name).tag(option.id)
-                            }
+            } footer: {
+                Text("See your words in the recorder as you speak. The pasted text still comes from your speech model.")
+            }
+
+            Section {
+                HStack {
+                    Picker("Apple's language", selection: $settings.livePreviewLanguage) {
+                        // Keep the saved choice selectable even if it isn't in the list
+                        if !languages.options.contains(where: { $0.id == settings.livePreviewLanguage }) {
+                            Text(settings.livePreviewLanguage).tag(settings.livePreviewLanguage)
                         }
-                        if let progress = languages.downloadProgress {
-                            if progress > 0 {
-                                ProgressView(value: progress)
-                                    .progressViewStyle(.linear)
-                                    .frame(width: 60)
-                            } else {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text("Downloading…")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        ForEach(languages.options) { option in
+                            Text(option.name).tag(option.id)
                         }
+                    }
+                    if let progress = languages.state.downloadProgress {
+                        if progress > 0 {
+                            ProgressView(value: progress)
+                                .progressViewStyle(.linear)
+                                .frame(width: 60)
+                        } else {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text("Downloading…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             } footer: {
-                if settings.livePreviewEnabled && previewUnsupported {
-                    Text("This Mac can't show live words for this language. Dictation works as usual.")
+                if previewUnsupported {
+                    Text("Apple's recognizer doesn't know this language on this Mac. Whisper models work as usual.")
                 } else {
-                    Text("See your words in the recorder as you speak. The pasted text still comes from your speech model.")
+                    Text("What Apple's recognizer listens for: in the live words, and when Apple writes your text. Whisper models find the language by themselves.")
                 }
             }
 

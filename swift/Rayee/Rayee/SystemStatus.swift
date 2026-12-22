@@ -106,8 +106,8 @@ final class SystemStatusMonitor: ObservableObject {
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
-        AppState.shared.$isWhisperReady
-            .combineLatest(AppState.shared.$isWhisperLoading)
+        AppState.shared.$isSpeechModelReady
+            .combineLatest(AppState.shared.$isSpeechModelLoading)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
@@ -118,8 +118,8 @@ final class SystemStatusMonitor: ObservableObject {
         let input = SystemStatusInput(
             microphoneAllowed: AudioRecorder.hasMicrophonePermission(),
             accessibilityAllowed: PasteManager.shared.hasAccessibilityPermission(),
-            speechModelReady: AppState.shared.isWhisperReady,
-            speechModelLoading: AppState.shared.isWhisperLoading)
+            speechModelReady: AppState.shared.isSpeechModelReady,
+            speechModelLoading: AppState.shared.isSpeechModelLoading)
         let latest = SystemStatus.problems(input)
         if latest != problems { problems = latest }
     }
@@ -153,7 +153,7 @@ final class SystemStatusMonitor: ObservableObject {
                 SystemSettingsLink.open(SystemSettingsLink.microphone)
             }
         case .speechModelNotLoaded:
-            AppState.shared.loadWhisperModel()
+            AppState.shared.loadSpeechModel()
         case .accessibilityOff:
             SystemSettingsLink.open(SystemSettingsLink.accessibility)
         case .speechModelLoading:

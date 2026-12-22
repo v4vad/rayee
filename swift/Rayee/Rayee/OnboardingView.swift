@@ -117,7 +117,7 @@ struct OnboardingView: View {
         OnboardingInput(
             microphoneAllowed: !status.problems.contains(.microphoneOff),
             accessibilityAllowed: !status.problems.contains(.accessibilityOff),
-            speechModelReady: appState.isWhisperReady)
+            speechModelReady: appState.isSpeechModelReady)
     }
 
     var body: some View {
@@ -262,14 +262,22 @@ struct OnboardingView: View {
         }
     }
 
+    private var speechModelMessage: String {
+        switch SpeechModelChoice(id: settings.selectedWhisperKitModel) {
+        case .apple:
+            return "Rayee turns speech into text on this Mac, with the recognizer built into macOS."
+        case .whisper(let name):
+            let size = WhisperModelCatalog.estimatedSizeMB(for: name)
+            return "Rayee turns speech into text on this Mac. The first download is about \(size) MB."
+        }
+    }
+
     private var speechModel: some View {
-        let size = WhisperModelCatalog.estimatedSizeMB(for: settings.selectedWhisperKitModel)
-        return StepLayout(icon: "cpu", title: "Getting the speech model",
-                          message: "Rayee turns speech into text on this Mac. The first download is about \(size) MB.") {
-            if appState.isWhisperReady {
+        StepLayout(icon: "cpu", title: "Getting the speech model", message: speechModelMessage) {
+            if appState.isSpeechModelReady {
                 Label("Ready", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-            } else if appState.isWhisperLoading {
+            } else if appState.isSpeechModelLoading {
                 VStack(spacing: 8) {
                     ProgressView()
                     Text("Downloading and preparing… this can take a few minutes the first time.")
@@ -278,7 +286,7 @@ struct OnboardingView: View {
                         .multilineTextAlignment(.center)
                 }
             } else {
-                Button("Download") { appState.loadWhisperModel() }
+                Button("Download") { appState.loadSpeechModel() }
                     .controlSize(.large)
             }
         }

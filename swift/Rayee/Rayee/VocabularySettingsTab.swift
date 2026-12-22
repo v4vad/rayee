@@ -21,7 +21,7 @@ struct VocabularySettingsTab: View {
                         .disabled(trimmedWord.isEmpty)
                 }
             } footer: {
-                Text("Words Rayee often gets wrong, like names or technical terms.")
+                Text("Words Rayee often gets wrong, like names or technical terms. Whisper models use them; Apple's doesn't.")
             }
 
             Section {

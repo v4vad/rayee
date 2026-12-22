@@ -241,7 +241,7 @@ class WhisperKitModelManager: ObservableObject {
 
     func selectModel(_ name: String) {
         selectedModelName = name
-        UserDefaults.standard.set(name, forKey: "selectedWhisperKitModel")
+        SettingsManager.shared.selectedWhisperKitModel = name
     }
 
     // MARK: - Delete

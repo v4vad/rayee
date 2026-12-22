@@ -58,6 +58,14 @@ enum Config {
     /// Maximum silence duration for the settings slider (seconds)
     static let maxSilenceDuration: TimeInterval = 60.0
 
+    // MARK: - Apple's recognizer
+
+    /// Longest wait for Apple's recognizer to settle the last words after recording stops (seconds)
+    static let appleFinishTimeout: TimeInterval = 10.0
+
+    /// Longest wait for Apple's recognizer to work through a finished recording (seconds)
+    static let appleRecordingTimeout: TimeInterval = 60.0
+
     // MARK: - Recorder
 
     /// Number of bars in the recorder's level meter

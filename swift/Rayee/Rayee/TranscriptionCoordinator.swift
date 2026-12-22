@@ -4,7 +4,7 @@
 //
 //  Coordinates the entire transcription flow:
 //  1. Start recording (via AudioRecorder)
-//  2. Transcribe the audio on-device with WhisperKit
+//  2. Turn the audio into text on-device, with the chosen speech model
 //  3. Save to history and auto-paste if enabled
 //
 //  This keeps AppState simple - it just observes the coordinator's state.
@@ -36,6 +36,9 @@ enum UserFacingError {
         if let whisperError = error as? WhisperKitError, case .modelNotLoaded = whisperError {
             return "The speech model is still loading. Try again in a few seconds."
         }
+        if error is SpeechUnavailableError {
+            return "Apple's speech files for your language aren't ready on this Mac. Open Settings → Speech Model to download them."
+        }
         return "Transcription failed: \(error.localizedDescription)"
     }
 
@@ -63,8 +66,12 @@ class TranscriptionCoordinator: ObservableObject {
     /// Audio recorder instance (created per recording session)
     private var audioRecorder: AudioRecorder?
 
-    /// Shows words while the user speaks (created per recording session, only if enabled)
+    /// Apple's recognizer, listening while the user speaks (created per recording session, only if needed)
     private var liveTranscriber: LiveTranscriber?
+
+    /// The speech model and Apple language this recording started with
+    private var choice = SpeechModelChoice.apple
+    private var language = LivePreviewLanguages.defaultIdentifier
 
     /// Whether to auto-paste after current transcription
     private var pendingAutoPaste = false
@@ -169,16 +176,21 @@ class TranscriptionCoordinator: ObservableObject {
             self?.onAudioLevelUpdate?(level)
         }
 
-        // Show words while the user speaks. Only a preview: the pasted text still comes from WhisperKit.
-        if settings.livePreviewEnabled {
-            let transcriber = LiveTranscriber(languageIdentifier: settings.livePreviewLanguage)
+        // Apple's recognizer hears the same audio: to show words while the user speaks,
+        // and to write the text when it's the chosen speech model.
+        choice = SpeechModelChoice(id: settings.selectedWhisperKitModel)
+        language = settings.livePreviewLanguage
+        if let use = AppleSpeechUse.whileRecording(choice, showsWords: settings.livePreviewEnabled) {
+            let transcriber = LiveTranscriber(languageIdentifier: language, use: use)
             liveTranscriber = transcriber
             audioRecorder?.onRawBuffer = { [weak transcriber] buffer in
                 transcriber?.append(buffer)
             }
-            transcriber.onTranscript = { [weak self, weak transcriber] transcript in
-                guard let self, let transcriber, self.liveTranscriber === transcriber else { return }
-                self.onLiveTranscript?(transcript)
+            if use.showsWords {
+                transcriber.onTranscript = { [weak self, weak transcriber] transcript in
+                    guard let self, let transcriber, self.liveTranscriber === transcriber else { return }
+                    self.onLiveTranscript?(transcript)
+                }
             }
             transcriber.start()
         }
@@ -191,7 +203,7 @@ class TranscriptionCoordinator: ObservableObject {
         }
     }
 
-    /// Tear down the live preview without waiting for it
+    /// Tear down Apple's recognizer without waiting for it
     private func stopLiveTranscriber() {
         liveTranscriber?.stop()
         liveTranscriber = nil
@@ -199,16 +211,18 @@ class TranscriptionCoordinator: ObservableObject {
 
     /// Handle when recording finishes
     private func handleRecordingComplete(_ result: Result<RecordingResult, AudioRecorderError>) {
-        stopLiveTranscriber()
         audioRecorder = nil
         isRecording = false
+        let live = liveTranscriber
+        liveTranscriber = nil
 
         switch result {
         case .success(let recordingResult):
             AppLogger.log("Recording complete: \(String(format: "%.1f", recordingResult.duration))s", category: "transcription")
-            transcribeRecording(recordingResult)
+            transcribeRecording(recordingResult, live: live)
 
         case .failure(let error):
+            live?.stop()
             if case .noAudioRecorded = error {
                 // A denied microphone records pure silence. Say so instead of silently closing.
                 if !AudioRecorder.hasMicrophonePermission() {
@@ -236,18 +250,26 @@ class TranscriptionCoordinator: ObservableObject {
             message: UserFacingError.message(for: error), action: UserFacingError.action(for: error)))
     }
 
-    /// Transcribe recording using WhisperKit (on-device)
-    private func transcribeRecording(_ result: RecordingResult) {
+    /// Turn the recording into text with the chosen speech model
+    private func transcribeRecording(_ result: RecordingResult, live: LiveTranscriber?) {
         isTranscribing = true
-        AppLogger.log("Transcribing audio via WhisperKit...", category: "transcription")
+        let language = language
+        let vocabulary = settings.vocabularyList
+        let transcription = DictationTranscription(
+            choice: choice,
+            whisper: {
+                try await WhisperKitManager.shared.transcribe(audioBuffer: result.audioData, vocabulary: vocabulary)
+            },
+            appleLive: live.map { live in { await live.finish(timeout: Config.appleFinishTimeout) } },
+            appleRecorded: {
+                try await LiveTranscriber.transcribe(result.audioData, languageIdentifier: language)
+            })
 
         Task { @MainActor in
+            // Whisper's text is in: drop the preview without waiting for it
+            defer { live?.stop() }
             do {
-                let vocabulary = settings.vocabularyList
-                let heard = try await WhisperKitManager.shared.transcribe(
-                    audioBuffer: result.audioData,
-                    vocabulary: vocabulary
-                )
+                let heard = try await transcription.run()
                 self.handleTranscriptionSuccess(TranscriptTidy.tidy(heard.text), model: heard.model)
             } catch {
                 self.handleTranscriptionError(error)

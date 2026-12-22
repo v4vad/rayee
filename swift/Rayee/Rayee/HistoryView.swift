@@ -208,7 +208,7 @@ struct TranscriptionRow: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
 
-                        Text(record.modelUsed)
+                        Text(SpeechModelChoice.historyName(record.modelUsed))
                             .font(.caption)
                             .foregroundColor(.secondary)
                             .padding(.horizontal, 6)
