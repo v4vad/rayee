@@ -244,11 +244,11 @@ class TranscriptionCoordinator: ObservableObject {
         Task { @MainActor in
             do {
                 let vocabulary = settings.vocabularyList
-                let text = try await WhisperKitManager.shared.transcribe(
+                let heard = try await WhisperKitManager.shared.transcribe(
                     audioBuffer: result.audioData,
                     vocabulary: vocabulary
                 )
-                self.handleTranscriptionSuccess(TranscriptTidy.tidy(text))
+                self.handleTranscriptionSuccess(TranscriptTidy.tidy(heard.text), model: heard.model)
             } catch {
                 self.handleTranscriptionError(error)
             }
@@ -256,7 +256,7 @@ class TranscriptionCoordinator: ObservableObject {
     }
 
     /// Handle successful transcription
-    private func handleTranscriptionSuccess(_ text: String) {
+    private func handleTranscriptionSuccess(_ text: String, model: String) {
         isTranscribing = false
         AppLogger.log("Transcription succeeded: \(text.count) characters", category: "transcription")
         audioFeedback.playStopSound()
@@ -264,7 +264,7 @@ class TranscriptionCoordinator: ObservableObject {
         if !text.isEmpty {
             historyManager.saveTranscription(
                 text: text,
-                model: settings.selectedWhisperKitModel
+                model: model
             )
         }
 

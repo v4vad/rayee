@@ -13,18 +13,8 @@ struct ModelsSettingsTab: View {
     @State private var showAll = false
 
     var body: some View {
-        Group {
-            if modelManager.isLoading {
-                loadingView
-            } else {
-                modelListView
-            }
-        }
-        .task {
-            if modelManager.models.isEmpty {
-                await modelManager.refreshModels()
-            }
-        }
+        modelListView
+            .task { await modelManager.refreshModels() }
     }
 
     // MARK: - Model List
@@ -76,19 +66,12 @@ struct ModelsSettingsTab: View {
         ModelRow(
             name: model.displayName,
             description: modelDescription(model),
-            sizeText: model.formattedSize,
+            sizeText: "\(model.formattedSize) · \(model.locationText)",
             isActive: modelManager.selectedModelName == model.id,
             status: rowStatus(model),
             onUse: { handleUse(model) },
             onDelete: canDelete(model) ? { handleDelete(model) } : nil
         )
-    }
-
-    // MARK: - Loading View
-
-    private var loadingView: some View {
-        ProgressView("Loading models…")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Status & Actions

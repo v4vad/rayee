@@ -40,6 +40,8 @@ What happens on each dictation, the rules each part must keep, and the decisions
 
 ## Models
 
+- **Where they live:** `~/.rayee/whisperkit_models`. A Whisper model needs two parts there: its own folder and a tokenizer (`models/openai/<name>`). `SpeechModelFiles` decides whether both are whole; a download that stopped partway counts as missing.
+- **Loading:** a complete model loads from disk with no network request. Rayee goes online only for a missing part, or once to repair files that fail to load. It never deletes a model by itself.
 - **Speech:** Whisper large-v3 turbo (632 MB) on Macs WhisperKit supports it on (M2 and later); WhisperKit's own default elsewhere. Installs from before v0.9 that never picked a model stay on `small`, so nobody gets a surprise download.
 
 ## Updates
