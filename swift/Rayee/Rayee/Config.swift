@@ -101,6 +101,11 @@ enum Config {
     /// Number of bars in the recorder's level meter
     static let waveformBarCount = 24
 
+    // MARK: - Pasting
+
+    /// Longest wait for the app in front to say whether it takes text (seconds)
+    static let pasteTargetTimeout: TimeInterval = 0.3
+
     // MARK: - UI Delays
 
     /// How long after pasting before the user's own clipboard is put back (seconds).

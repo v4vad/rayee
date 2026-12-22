@@ -12,6 +12,8 @@ import CoreAudio
 
 /// A microphone that is on.
 protocol OpenMicrophone: AnyObject {
+    /// What macOS calls it, such as "MacBook Pro Microphone"
+    var name: String? { get }
     func stop()
 }
 
@@ -197,6 +199,8 @@ private final class MicrophoneEngine: OpenMicrophone {
         }
     }
 
+    var name: String? { input.flatMap { MicrophoneInput.name(of: $0.deviceID) } }
+
     func uses(_ other: AVAudioEngine) -> Bool { engine === other }
 
     /// Still the microphone and format this was made for
@@ -230,6 +234,16 @@ extension MicrophoneInput {
         let transport: UInt32 = read(device, kAudioDevicePropertyTransportType, 0) ?? 0
         return MicrophoneInput(
             deviceID: device, sampleRate: rate, channels: inputChannels(of: device), connection: connection(transport))
+    }
+
+    static func name(of device: AudioObjectID) -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr else { return nil }
+        return name?.takeRetainedValue() as String?
     }
 
     static func connection(_ transport: UInt32) -> Connection {

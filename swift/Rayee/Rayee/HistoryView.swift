@@ -2,8 +2,7 @@
 //  HistoryView.swift
 //  Rayee
 //
-//  History tab showing all past transcriptions.
-//  Users can search, copy, and delete transcriptions from this view.
+//  Settings → History: past dictations by day. Search, copy, open and delete them.
 //
 
 import SwiftUI
@@ -11,260 +10,273 @@ import SwiftUI
 struct HistoryView: View {
     @ObservedObject var historyManager = HistoryManager.shared
 
-    // Search text entered by the user
     @State private var searchText = ""
-
-    // Track which transcription is expanded (to show full text)
-    @State private var expandedId: UUID?
-
-    // Confirmation dialog for clearing all history
-    @State private var showingClearConfirmation = false
-
-    // Debounced search
     @State private var searchTask: DispatchWorkItem?
 
-    var body: some View {
-        VStack(spacing: 0) {
-            // Main content: list of transcriptions or empty state
-            if historyManager.transcriptions.isEmpty && !historyManager.isLoadingMore {
-                emptyStateView
-            } else {
-                transcriptionList
-            }
+    @State private var selection: Set<UUID> = []
+    /// Dictations showing their whole text and details
+    @State private var opened: Set<UUID> = []
+    /// Dictations showing the text from before the old AI clean-up
+    @State private var showingOriginal: Set<UUID> = []
+    /// Dictations whose button says "Copied" right now
+    @State private var copied: Set<UUID> = []
+    @State private var copiedReset: Task<Void, Never>?
 
-            // Footer with clear all button (only show if there's history)
-            if historyManager.count > 0 {
-                Divider()
-                footerView
+    @State private var showingClearConfirmation = false
+    /// Decides what counts as Today
+    @State private var now = Date()
+
+    /// How long a deleted dictation can be brought back
+    private static let undoTime: Duration = .seconds(10)
+
+    var body: some View {
+        Group {
+            if historyManager.transcriptions.isEmpty && !historyManager.isLoadingMore {
+                emptyState
+            } else {
+                list
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !historyManager.recentlyDeleted.isEmpty { undoBar }
         }
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search history")
-        .onChange(of: searchText) { _, newValue in
-            searchTask?.cancel()
-            let task = DispatchWorkItem {
-                historyManager.performSearch(query: newValue)
-            }
-            searchTask = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: task)
-        }
-    }
-
-    // MARK: - Empty State
-
-    private var emptyStateView: some View {
-        VStack(spacing: 12) {
-            Spacer()
-
-            if searchText.isEmpty {
-                // No history at all
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 40))
-                    .foregroundColor(.secondary)
-                Text("No transcription history")
-                    .font(.headline)
-                    .foregroundColor(.secondary)
-                Text("Your transcriptions will appear here")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            } else {
-                // No search results
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 40))
-                    .foregroundColor(.secondary)
-                Text("No results found")
-                    .font(.headline)
-                    .foregroundColor(.secondary)
-                Text("Try a different search term")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-
-            Spacer()
-        }
-    }
-
-    // MARK: - Transcription List
-
-    private var transcriptionList: some View {
-        ScrollView {
-            LazyVStack(spacing: 1) {
-                ForEach(historyManager.transcriptions) { record in
-                    TranscriptionRow(
-                        record: record,
-                        isExpanded: expandedId == record.id,
-                        onToggleExpand: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                if expandedId == record.id {
-                                    expandedId = nil
-                                } else {
-                                    expandedId = record.id
-                                }
-                            }
-                        },
-                        onCopy: {
-                            copyToClipboard(record.text)
-                        },
-                        onDelete: {
-                            historyManager.deleteTranscription(id: record.id)
-                        }
-                    )
-                    .onAppear {
-                        if record.id == historyManager.transcriptions.last?.id {
-                            historyManager.loadNextPage()
-                        }
-                    }
+        .onChange(of: searchText) { _, newValue in search(newValue) }
+        .toolbar {
+            ToolbarItem {
+                Menu {
+                    Button("Clear All History…", role: .destructive) { showingClearConfirmation = true }
+                        .disabled(historyManager.totalCount == 0)
+                } label: {
+                    Label("More", systemImage: "ellipsis")
                 }
-
-                if historyManager.isLoadingMore {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding()
-                }
-
-                if !historyManager.hasMorePages && !historyManager.transcriptions.isEmpty {
-                    Text("End of history")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
+                .menuIndicator(.hidden)
             }
         }
-    }
-
-    // MARK: - Footer
-
-    private var footerView: some View {
-        HStack {
-            Text("\(historyManager.count) transcription\(historyManager.count == 1 ? "" : "s")")
-                .font(.caption)
-                .foregroundColor(.secondary)
-
-            Spacer()
-
-            Button("Clear All History") {
-                showingClearConfirmation = true
-            }
-            .font(.caption)
-            .foregroundColor(.red)
-        }
-        .padding()
         .alert("Clear All History?", isPresented: $showingClearConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Clear All", role: .destructive) {
                 historyManager.clearAllHistory()
+                searchText = ""
             }
         } message: {
-            Text("This will permanently delete all your transcription history. This action cannot be undone.")
+            Text("This deletes every dictation in your history. You can't undo it.")
+        }
+        .onAppear { now = Date() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            now = Date()
+        }
+        .onDisappear { historyManager.forgetDeleted() }
+    }
+
+    // MARK: - Empty
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if searchText.isEmpty {
+            ContentUnavailableView(
+                "No Dictations Yet", systemImage: "clock.arrow.circlepath",
+                description: Text("What you dictate shows up here."))
+        } else {
+            ContentUnavailableView.search(text: searchText)
         }
     }
 
-    // MARK: - Helper Methods
+    // MARK: - List
 
-    private func copyToClipboard(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+    private var list: some View {
+        List(selection: $selection) {
+            ForEach(HistoryDay.group(historyManager.transcriptions)) { day in
+                Section(HistoryDay.title(for: day.id, now: now)) {
+                    ForEach(day.records) { row(for: $0) }
+                }
+            }
+            if historyManager.isLoadingMore {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .listStyle(.inset)
+        // Right-click, or a double-click to open
+        .contextMenu(forSelectionType: UUID.self) { ids in
+            if !ids.isEmpty {
+                Button("Copy") { copy(ids) }
+                Button("Delete", role: .destructive) { delete(ids) }
+            }
+        } primaryAction: { ids in
+            ids.forEach(toggle)
+        }
+        .onKeyPress(.return) {
+            guard !selection.isEmpty else { return .ignored }
+            selection.forEach(toggle)
+            return .handled
+        }
+        .onDeleteCommand { delete(selection) }
+        .onCopyCommand {
+            guard !selection.isEmpty else { return [] }
+            showCopied(selection)
+            return [NSItemProvider(object: text(of: selection) as NSString)]
+        }
+    }
+
+    private func row(for record: TranscriptionRecord) -> some View {
+        HistoryRow(
+            record: record,
+            isOpen: opened.contains(record.id),
+            showsOriginal: showingOriginal.contains(record.id),
+            isCopied: copied.contains(record.id),
+            onToggle: { toggle(record.id) },
+            onToggleOriginal: { showingOriginal.formSymmetricDifference([record.id]) },
+            onCopy: { copy([record.id]) }
+        )
+        .accessibilityAction(named: "Copy") { copy([record.id]) }
+        .accessibilityAction(named: "Delete") { delete([record.id]) }
+        .onAppear {
+            if record.id == historyManager.transcriptions.last?.id { historyManager.loadNextPage() }
+        }
+    }
+
+    // MARK: - Undo
+
+    private var undoBar: some View {
+        let count = historyManager.recentlyDeleted.count
+        return VStack(spacing: 0) {
+            Divider()
+            HStack {
+                Text(count == 1 ? "Dictation deleted" : "\(count) dictations deleted")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Undo") { historyManager.undoDelete() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .help("Bring back (⌘Z)")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .background(.background)
+        // Starts over with every deletion
+        .task(id: count) {
+            try? await Task.sleep(for: Self.undoTime)
+            if !Task.isCancelled { historyManager.forgetDeleted() }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func search(_ query: String) {
+        searchTask?.cancel()
+        let task = DispatchWorkItem {
+            selection = []
+            historyManager.performSearch(query: query)
+        }
+        searchTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: task)
+    }
+
+    private func toggle(_ id: UUID) {
+        opened.formSymmetricDifference([id])
+        if !opened.contains(id) { showingOriginal.remove(id) }
+    }
+
+    /// What these rows show, in the order of the list
+    private func text(of ids: Set<UUID>) -> String {
+        historyManager.transcriptions.filter { ids.contains($0.id) }
+            .map { showingOriginal.contains($0.id) ? $0.originalText ?? $0.text : $0.text }
+            .joined(separator: "\n\n")
+    }
+
+    private func copy(_ ids: Set<UUID>) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text(of: ids), forType: .string)
+        showCopied(ids)
+    }
+
+    private func showCopied(_ ids: Set<UUID>) {
+        copied = ids
+        AccessibilityNotification.Announcement("Copied").post()
+        copiedReset?.cancel()
+        copiedReset = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = [] }
+        }
+    }
+
+    private func delete(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        historyManager.deleteTranscriptions(ids: ids)
+        selection.subtract(ids)
+        AccessibilityNotification.Announcement("Deleted. Press Command Z to undo.").post()
     }
 }
 
-// MARK: - Transcription Row
+// MARK: - Row
 
-/// A single row in the history list showing one transcription
-struct TranscriptionRow: View {
+/// One dictation: its words, the time, and Copy. Opened, it also shows which speech model wrote it.
+private struct HistoryRow: View {
     let record: TranscriptionRecord
-    let isExpanded: Bool
-    let onToggleExpand: () -> Void
+    let isOpen: Bool
+    let showsOriginal: Bool
+    let isCopied: Bool
+    let onToggle: () -> Void
+    let onToggleOriginal: () -> Void
     let onCopy: () -> Void
-    let onDelete: () -> Void
 
-    @State private var isHovering = false
-    @State private var showOriginal = false
+    private var shortened: String? { isOpen ? nil : DictationText.shortened(record.text) }
 
-    /// The text to display (final or original)
-    private var displayText: String {
-        if showOriginal, let original = record.originalText {
-            return original
-        }
-        return isExpanded ? record.text : record.textPreview
+    private var words: String {
+        if showsOriginal, let original = record.originalText { return original }
+        return shortened ?? record.text
     }
 
+    private var time: String { record.timestamp.formatted(date: .omitted, time: .shortened) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(displayText)
-                        .font(.body)
-                        .lineLimit(isExpanded ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // Metadata row
-                    HStack(spacing: 8) {
-                        Text(record.formattedTimestamp)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-
-                        Text("•")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-
-                        Text(SpeechModelChoice.historyName(record.modelUsed))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15))
-                            .cornerRadius(4)
-
-                        // Transformation tags
-                        ForEach(record.transformationTags, id: \.self) { tag in
-                            Text(tag.capitalized)
-                                .font(.caption2)
-                                .foregroundColor(.purple)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Color.purple.opacity(0.12))
-                                .cornerRadius(3)
-                        }
-                    }
-
-                    // Show original toggle
-                    if record.wasTransformed && isExpanded {
-                        Button(action: { showOriginal.toggle() }) {
-                            Text(showOriginal ? "Show transformed" : "Show original")
-                                .font(.caption)
-                                .foregroundColor(.accentColor)
-                        }
-                        .buttonStyle(.plain)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(words)
+                    .fixedSize(horizontal: false, vertical: true)
+                if shortened != nil {
+                    Button("Show All", action: onToggle)
+                        .buttonStyle(.link)
+                }
+                HStack(spacing: 4) {
+                    Text(isOpen ? "\(time) · Written by \(SpeechModelChoice.historyName(record.modelUsed))" : time)
+                        .foregroundStyle(.secondary)
+                    if isOpen && record.wasTransformed {
+                        Text("·").foregroundStyle(.secondary)
+                        Button(showsOriginal ? "Show edited" : "Show original", action: onToggleOriginal)
+                            .buttonStyle(.link)
                     }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { onToggleExpand() }
+                .font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer()
-
-                if isHovering || isExpanded {
-                    HStack(spacing: 8) {
-                        Button(action: onCopy) {
-                            Image(systemName: "doc.on.doc")
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Copy to clipboard")
-
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                                .foregroundColor(.red.opacity(0.7))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Delete")
-                    }
+            Button(action: onCopy) {
+                // Both labels take up room, so the button doesn't change size
+                ZStack {
+                    Text("Copy").opacity(isCopied ? 0 : 1)
+                    Text("Copied").opacity(isCopied ? 1 : 0)
                 }
             }
+            .controlSize(.small)
+            .accessibilityLabel(isCopied ? "Copied" : "Copy")
+
+            Button(action: onToggle) {
+                Image(systemName: "chevron.down")
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
+                    .frame(width: 16, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help(isOpen ? "Hide details" : "Show details")
+            .accessibilityLabel(isOpen ? "Hide details" : "Show details")
         }
-        .padding(12)
-        .background(isHovering ? Color(NSColor.controlBackgroundColor) : Color.clear)
-        .onHover { hovering in isHovering = hovering }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
     }
 }
 

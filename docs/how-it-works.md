@@ -8,8 +8,8 @@ What happens on each dictation, the rules each part must keep, and the decisions
 2. **Recording.** `AudioRecorder` captures 16 kHz mono Float32. The recorder opens at once; the start sound and the red dot follow when the first audio arrives. It keeps the last 2 s from before speech is detected, so soft first words aren't lost. It stops by itself after the user has been quiet for the chosen time (default 30 s, slider 5–60 s), or at 5 minutes.
 3. **Live preview** (optional, on by default). `LiveTranscriber` feeds the same audio to Apple's on-device recognizer and shows draft words in the recorder. See the rules below.
 4. **Transcription.** The chosen speech model turns the audio into text: Parakeet, a Whisper model, or Apple's recognizer. If a downloaded model can't (not loaded, failed, or still loading 1 s after you stop), Apple's text is used. `DictationTranscription` decides.
-5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: the recorder closes and nothing is saved.
-6. **Delivery.** `PasteTargetDetector` decides: if there's a text field, `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. `DeliveryLine` pastes one dictation at a time, in the order spoken. Otherwise the recorder shows a Copy card.
+5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: nothing is saved, and the recorder shows "Didn't hear anything" with the microphone's name for 3 s. The same goes for a recording without speech.
+6. **Delivery.** `DeliveryLine` pastes one dictation at a time, in the order spoken. Just before pasting, `PasteTargetDetector` asks macOS what has the keyboard. Only if that clearly takes no text does the recorder show a Copy card instead. Otherwise `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. The next recording can start meanwhile.
 7. **History.** The tidied text is saved in SQLite at `~/.rayee/history.db`, with the model that really wrote it. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
 
 ## Rules that must hold
@@ -20,7 +20,14 @@ What happens on each dictation, the rules each part must keep, and the decisions
 - Apple chosen: Apple's text, with no fallback. No other model is loaded or downloaded.
 - Neither can work: the recorder says so and offers Try Again, which reloads the model and gets Apple's language files.
 
+**Is there somewhere to paste?** (`PasteTargetRules`)
+- Losing a paste that works is worse than missing a bad one. Errors, no answer within 0.3 s, unknown kinds, lists, tables and web pages all mean "can't tell", and Rayee pastes.
+- "Clearly no" is only: Rayee itself, the Dock and similar; files in Finder (not renaming); and an ordinary button, checkbox or slider in an app with macOS's own controls.
+- Browsers, Electron, Qt and similar apps aren't asked: what they report isn't evidence.
+- Only the kind of thing is read (its role and the names of its attributes), never what's in it.
+
 **The model in memory** (`SpeechModelManager`)
+- A model picked before it's downloaded takes over once it's here, but never in the middle of a dictation. If the download fails or is cancelled, the current one stays (`PendingModelSwitch`).
 - Only the chosen model is ever loaded, and never two at once. macOS can't stop preparing a model halfway, so after a switch the new one waits until the old one is really gone.
 - It loads when Rayee starts and leaves memory after 15 minutes without a dictation. A recording brings it back and never waits for it. That usually takes 0.1 s (Parakeet) to 1.4 s (Whisper turbo), but macOS sometimes needs 10 to 30 s to prepare a model again (over 2 minutes for turbo). Then Apple writes that dictation, and the load finishes for the next one.
 - Resting, and coming back from it, count as ready: no warning, no "loading", and no activity that would hold back an update.
@@ -53,6 +60,10 @@ What happens on each dictation, the rules each part must keep, and the decisions
 - Pure black at the top lifting to `white 0.06`; glass edge brightest along the bottom; soft shadow; 24 white bars, 2 pt wide with 4 pt gaps, centred under the camera; steady red dot.
 - The window is hidden from screenshots and screen recordings (`panel.sharingType = .none`). To tune the look, temporarily switch it to `.readOnly` on a throwaway branch so screenshots show it, and switch it back before shipping.
 - Rejected: an S-curve flare ("chimney"), coloured or voice-reactive glows, cyan bars, a notch-width body (too few words per line).
+
+**History**
+- `HistoryManager.newest` is read from the database, because the list may be filtered by a search. "Copy Last Dictation" uses it.
+- Deleting removes the row at once. Undo is kept in memory only, for 10 s.
 
 **Tidying**
 - Fixed rules only. They never add, change or drop a spoken word.
@@ -89,6 +100,7 @@ Sparkle reads `appcast.xml` from the `main` branch. A downloaded update installs
 | FluidAudio is linked without its text-to-speech, speaker and number-formatting parts | Its package "traits" are empty in the Xcode project. Keep them so, or the app grows. Release builds also strip debug symbols. |
 | Telugu preview shows English letters; the paste is Telugu script | That's what Apple returns. Revisit after real Telugu use. |
 | Apple's language is a setting (default English (India)) | Apple's recognizer needs one language per recording; Whisper still detects the language by itself. |
+| No "can't hear you" warning during a recording | User decision (Dec 2026). The message comes only afterwards. |
 | No "stop at a natural pause" | The user pauses to think. They stop with the hotkey. |
 | No fast-mode switch | WhisperKit already decodes greedily; the switch could do nothing. |
 | No AI clean-up (Smart Dictation removed, Dec 2026) | In the user's history it changed nothing or only punctuation 78% of the time, and at least 9 of 446 results were badly wrong (it answered the dictation or made up text). Fixed rules are predictable, and the app is far smaller. |

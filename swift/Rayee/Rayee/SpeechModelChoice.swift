@@ -21,9 +21,46 @@ enum SpeechModelChoice: Equatable {
         self = id == Self.appleID ? .apple : .downloaded(id)
     }
 
+    var id: String {
+        switch self {
+        case .apple: return Self.appleID
+        case .downloaded(let id): return id
+        }
+    }
+
     /// How History names the model that wrote a dictation
     static func historyName(_ id: String) -> String {
-        id == appleID ? "Apple" : FluidAudioModel(rawValue: id)?.name ?? id
+        id == appleID ? "Apple" : SpeechModelCatalog.name(for: id)
+    }
+}
+
+/// A model the user picked before it was on this Mac. The one in use stays until the new one is here,
+/// and for good if its download fails or is cancelled.
+struct PendingModelSwitch {
+    private(set) var choice: SpeechModelChoice?
+    private var pick = 0
+
+    /// The latest pick wins. Returns its number, to give up on this pick only.
+    @discardableResult
+    mutating func wait(for choice: SpeechModelChoice) -> Int {
+        self.choice = choice
+        pick += 1
+        return pick
+    }
+
+    /// Another model was picked that can be used right away
+    mutating func clear() { choice = nil }
+
+    /// A download failed or was cancelled. An older one ending doesn't undo a newer pick,
+    /// not even of the same model (cancelled, then picked again).
+    mutating func giveUp(on ended: SpeechModelChoice, pick endedPick: Int? = nil) {
+        if choice == ended, endedPick == nil || endedPick == pick { choice = nil }
+    }
+
+    /// Whether to switch to this model, now that it's on this Mac. Never in the middle of a dictation:
+    /// the model in use still has to write that one.
+    func isReadyToSwitch(to arrived: SpeechModelChoice, during status: AppStatus) -> Bool {
+        choice == arrived && status != .recording && status != .transcribing
     }
 }
 

@@ -14,12 +14,19 @@ import SQLite3
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 // Manages reading and writing transcription history to a local database
+// Use it from the main thread; pages are read in the background.
 class HistoryManager: ObservableObject {
     // Singleton instance - one shared history manager for the whole app
     static let shared = HistoryManager()
 
     // Published so views can react to history changes
     @Published var transcriptions: [TranscriptionRecord] = []
+
+    /// The newest dictation of all, whatever the list is showing (it may be filtered by a search)
+    @Published private(set) var newest: TranscriptionRecord?
+
+    /// Dictations just deleted, which can still be brought back. They are only kept here, in memory
+    @Published private(set) var recentlyDeleted: [TranscriptionRecord] = []
 
     // SQLite database connection
     private var db: OpaquePointer?
@@ -29,7 +36,6 @@ class HistoryManager: ObservableObject {
 
     // Pagination
     private let pageSize = 50
-    private var loadedCount = 0
     @Published var hasMorePages = true
     @Published var isLoadingMore = false
     private var currentSearchQuery = ""
@@ -58,8 +64,9 @@ class HistoryManager: ObservableObject {
         createTable()
         migrateAddTransformColumns()
 
-        // Load first page of transcriptions
-        loadFirstPage()
+        newest = fetchNewest()
+        loadNextPage()
+        refreshTotalCount()
     }
 
     deinit {
@@ -72,38 +79,14 @@ class HistoryManager: ObservableObject {
     /// Save a new transcription to history
     /// - Parameters:
     ///   - text: The transcribed text
-    ///   - model: The AI model that was used (e.g., "small", "medium")
+    ///   - model: The ID of the speech model that wrote it
     func saveTranscription(text: String, model: String) {
         let record = TranscriptionRecord(text: text, modelUsed: model)
-
-        let insertSQL = """
-            INSERT INTO transcriptions (id, text, timestamp, model)
-            VALUES (?, ?, ?, ?);
-            """
-
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, insertSQL, -1, &statement, nil) == SQLITE_OK {
-            sqlite3_bind_text(statement, 1, record.id.uuidString, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_text(statement, 2, record.text, -1, SQLITE_TRANSIENT)
-            sqlite3_bind_double(statement, 3, record.timestamp.timeIntervalSince1970)
-            sqlite3_bind_text(statement, 4, record.modelUsed, -1, SQLITE_TRANSIENT)
-
-            if sqlite3_step(statement) == SQLITE_DONE {
-                DispatchQueue.main.async {
-                    // Only prepend to in-memory array when not searching
-                    if self.currentSearchQuery.isEmpty {
-                        self.transcriptions.insert(record, at: 0)
-                        self.loadedCount += 1
-                    }
-                    self.totalCount += 1
-                }
-            } else {
-                print("Failed to save transcription: \(String(cString: sqlite3_errmsg(db)))")
-            }
-        }
-
-        sqlite3_finalize(statement)
+        guard insert(record) else { return }
+        // Only prepend to in-memory array when not searching
+        if currentSearchQuery.isEmpty { transcriptions.insert(record, at: 0) }
+        totalCount += 1
+        newest = fetchNewest()
     }
 
     /// Search transcriptions by querying the database directly
@@ -111,7 +94,6 @@ class HistoryManager: ObservableObject {
     func performSearch(query: String) {
         generation += 1
         currentSearchQuery = query
-        loadedCount = 0
         isLoadingMore = false
         hasMorePages = true
         transcriptions.removeAll()
@@ -119,49 +101,49 @@ class HistoryManager: ObservableObject {
         refreshTotalCount()
     }
 
-    /// Delete a single transcription from history
-    /// - Parameter id: The unique ID of the transcription to delete
-    func deleteTranscription(id: UUID) {
-        let deleteSQL = "DELETE FROM transcriptions WHERE id = ?;"
-
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, deleteSQL, -1, &statement, nil) == SQLITE_OK {
-            sqlite3_bind_text(statement, 1, id.uuidString, -1, SQLITE_TRANSIENT)
-
-            if sqlite3_step(statement) == SQLITE_DONE {
-                DispatchQueue.main.async {
-                    self.transcriptions.removeAll { $0.id == id }
-                    self.totalCount -= 1
-                    self.loadedCount -= 1
-                }
-            }
+    /// Deletes dictations from the database at once. Until `forgetDeleted`, `undoDelete` brings them back.
+    func deleteTranscriptions(ids: Set<UUID>) {
+        for record in transcriptions where ids.contains(record.id) {
+            guard run("DELETE FROM transcriptions WHERE id = ?;", bind: {
+                sqlite3_bind_text($0, 1, record.id.uuidString, -1, SQLITE_TRANSIENT)
+            }) else { continue }
+            recentlyDeleted.append(record)
+            transcriptions.removeAll { $0.id == record.id }
+            totalCount -= 1
         }
+        newest = fetchNewest()
+        if isLoadingMore {
+            reload()   // The page being read now may start in the wrong place
+        } else {
+            loadNextPage()   // The list may have become too short to scroll to the next page
+        }
+    }
 
-        sqlite3_finalize(statement)
+    /// Puts the dictations deleted last back where they were.
+    func undoDelete() {
+        let restored = recentlyDeleted.filter(insert)
+        recentlyDeleted.removeAll { record in restored.contains { $0.id == record.id } }
+        totalCount += restored.count
+        newest = fetchNewest()
+        reload(adding: restored.count)
+    }
+
+    /// From now on the deleted dictations are gone for good.
+    func forgetDeleted() {
+        if !recentlyDeleted.isEmpty { recentlyDeleted = [] }
     }
 
     /// Delete all transcription history
     func clearAllHistory() {
-        let deleteSQL = "DELETE FROM transcriptions;"
-
-        var statement: OpaquePointer?
-
-        if sqlite3_prepare_v2(db, deleteSQL, -1, &statement, nil) == SQLITE_OK {
-            if sqlite3_step(statement) == SQLITE_DONE {
-                DispatchQueue.main.async {
-                    self.generation += 1
-                    self.isLoadingMore = false
-                    self.transcriptions.removeAll()
-                    self.loadedCount = 0
-                    self.hasMorePages = false
-                    self.currentSearchQuery = ""
-                    self.totalCount = 0
-                }
-            }
-        }
-
-        sqlite3_finalize(statement)
+        guard run("DELETE FROM transcriptions;") else { return }
+        generation += 1
+        isLoadingMore = false
+        transcriptions.removeAll()
+        hasMorePages = false
+        currentSearchQuery = ""
+        totalCount = 0
+        newest = nil
+        recentlyDeleted = []
     }
 
     /// Get the total count of transcriptions in history
@@ -170,6 +152,71 @@ class HistoryManager: ObservableObject {
     }
 
     // MARK: - Private Methods
+
+    /// Runs one statement that returns no rows. Returns whether it worked.
+    private func run(_ sql: String, bind: (OpaquePointer?) -> Void = { _ in }) -> Bool {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
+        bind(statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            print("History database error: \(String(cString: sqlite3_errmsg(db)))")
+            return false
+        }
+        return true
+    }
+
+    private func insert(_ record: TranscriptionRecord) -> Bool {
+        run("""
+            INSERT INTO transcriptions (id, text, timestamp, model, original_text, transformations_applied)
+            VALUES (?, ?, ?, ?, ?, ?);
+            """) { statement in
+            sqlite3_bind_text(statement, 1, record.id.uuidString, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(statement, 2, record.text, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_double(statement, 3, record.timestamp.timeIntervalSince1970)
+            sqlite3_bind_text(statement, 4, record.modelUsed, -1, SQLITE_TRANSIENT)
+            // Binding nil stores NULL
+            sqlite3_bind_text(statement, 5, record.originalText, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(statement, 6, record.transformationsApplied, -1, SQLITE_TRANSIENT)
+        }
+    }
+
+    private func fetchNewest() -> TranscriptionRecord? {
+        fetch(query: "", limit: 1, offset: 0).first
+    }
+
+    /// Reads dictations, newest first. An empty query means all of them.
+    private func fetch(query: String, limit: Int, offset: Int) -> [TranscriptionRecord] {
+        let sql = """
+            SELECT id, text, timestamp, model, original_text, transformations_applied
+            FROM transcriptions \(query.isEmpty ? "" : "WHERE text LIKE ?")
+            ORDER BY timestamp DESC, rowid DESC LIMIT ? OFFSET ?;
+            """
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
+        var next: Int32 = 1
+        if !query.isEmpty {
+            sqlite3_bind_text(statement, next, "%\(query)%", -1, SQLITE_TRANSIENT)
+            next += 1
+        }
+        sqlite3_bind_int(statement, next, Int32(limit))
+        sqlite3_bind_int(statement, next + 1, Int32(offset))
+
+        func text(_ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
+        var records: [TranscriptionRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let id = text(0).flatMap(UUID.init(uuidString:)) else { continue }
+            records.append(TranscriptionRecord(
+                id: id,
+                text: text(1) ?? "",
+                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)),
+                modelUsed: text(3) ?? "",
+                originalText: text(4),
+                transformationsApplied: text(5)))
+        }
+        return records
+    }
 
     /// Open connection to the SQLite database
     private func openDatabase() {
@@ -231,92 +278,34 @@ class HistoryManager: ObservableObject {
         }
     }
 
-    /// Reset pagination and load the first page
-    private func loadFirstPage() {
-        generation += 1
-        loadedCount = 0
-        hasMorePages = true
-        currentSearchQuery = ""
-        transcriptions.removeAll()
-        loadNextPage()
-        refreshTotalCount()
-    }
-
     /// Load the next page of transcriptions from the database
     func loadNextPage() {
         guard !isLoadingMore, hasMorePages else { return }
+        read(limit: pageSize, offset: transcriptions.count) { [self] records in
+            // A dictation saved meanwhile moves the rest down by one; don't show any twice
+            let shown = Set(transcriptions.map(\.id))
+            transcriptions.append(contentsOf: records.filter { !shown.contains($0.id) })
+        }
+    }
 
+    /// Reads everything shown so far again, without emptying the list first
+    private func reload(adding extra: Int = 0) {
+        generation += 1
+        read(limit: max(pageSize, transcriptions.count + extra), offset: 0) { [self] in transcriptions = $0 }
+    }
+
+    /// Reads in the background and hands over the result, unless the list was reset meanwhile
+    private func read(limit: Int, offset: Int, show: @escaping ([TranscriptionRecord]) -> Void) {
         isLoadingMore = true
         let query = currentSearchQuery
-        let offset = loadedCount
-        let limit = pageSize
         let startedGeneration = generation
-
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-
-            let querySQL: String
-            if query.isEmpty {
-                querySQL = """
-                    SELECT id, text, timestamp, model, original_text, transformations_applied
-                    FROM transcriptions ORDER BY timestamp DESC LIMIT ? OFFSET ?;
-                    """
-            } else {
-                querySQL = """
-                    SELECT id, text, timestamp, model, original_text, transformations_applied
-                    FROM transcriptions WHERE text LIKE ? ORDER BY timestamp DESC LIMIT ? OFFSET ?;
-                    """
-            }
-
-            var statement: OpaquePointer?
-            var loadedRecords: [TranscriptionRecord] = []
-
-            if sqlite3_prepare_v2(self.db, querySQL, -1, &statement, nil) == SQLITE_OK {
-                var bindIndex: Int32 = 1
-
-                if !query.isEmpty {
-                    let likePattern = "%\(query)%"
-                    sqlite3_bind_text(statement, bindIndex, likePattern, -1, SQLITE_TRANSIENT)
-                    bindIndex += 1
-                }
-
-                sqlite3_bind_int(statement, bindIndex, Int32(limit))
-                bindIndex += 1
-                sqlite3_bind_int(statement, bindIndex, Int32(offset))
-
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    let idString = String(cString: sqlite3_column_text(statement, 0))
-                    let text = String(cString: sqlite3_column_text(statement, 1))
-                    let timestamp = sqlite3_column_double(statement, 2)
-                    let model = String(cString: sqlite3_column_text(statement, 3))
-
-                    let originalText: String? = sqlite3_column_type(statement, 4) != SQLITE_NULL
-                        ? String(cString: sqlite3_column_text(statement, 4)) : nil
-                    let transformations: String? = sqlite3_column_type(statement, 5) != SQLITE_NULL
-                        ? String(cString: sqlite3_column_text(statement, 5)) : nil
-
-                    if let id = UUID(uuidString: idString) {
-                        let record = TranscriptionRecord(
-                            id: id,
-                            text: text,
-                            timestamp: Date(timeIntervalSince1970: timestamp),
-                            modelUsed: model,
-                            originalText: originalText,
-                            transformationsApplied: transformations
-                        )
-                        loadedRecords.append(record)
-                    }
-                }
-            }
-
-            sqlite3_finalize(statement)
-
+            guard let self else { return }
+            let records = self.fetch(query: query, limit: limit, offset: offset)
             DispatchQueue.main.async {
-                // The list was reset while this page loaded: throw the rows away
                 guard self.generation == startedGeneration else { return }
-                self.transcriptions.append(contentsOf: loadedRecords)
-                self.loadedCount += loadedRecords.count
-                self.hasMorePages = loadedRecords.count == limit
+                show(records)
+                self.hasMorePages = records.count == limit
                 self.isLoadingMore = false
             }
         }

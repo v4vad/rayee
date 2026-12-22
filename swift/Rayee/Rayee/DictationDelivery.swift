@@ -12,21 +12,27 @@ import Foundation
 /// Texts waiting to be pasted, in the order they were spoken. One paste finishes (including giving
 /// the user's clipboard back) before the next starts. Use from the main thread.
 final class DeliveryLine {
-    private var waiting: [String] = []
+    private var waiting: [(text: String, done: (Bool) -> Void)] = []
     private var drainTask: Task<Void, Never>?
-    private let paste: @MainActor (String) async -> Void
+    private let paste: Paste
 
-    /// - Parameter paste: pastes one text and returns when it is completely done.
-    init(paste: @escaping @MainActor (String) async -> Void) {
+    /// Pastes one text. Calls `done` once, as soon as it's pasted (true) or there turned out to be nowhere
+    /// to paste it (false), and returns when it is completely finished.
+    typealias Paste = @MainActor (_ text: String, _ done: @escaping (Bool) -> Void) async -> Void
+
+    init(paste: @escaping Paste) {
         self.paste = paste
     }
 
-    /// Puts a text at the end of the line.
-    func add(_ text: String) {
-        waiting.append(text)
+    /// Puts a text at the end of the line. `done` says whether it was pasted.
+    func add(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
+        waiting.append((text, done))
         guard drainTask == nil else { return }
         drainTask = Task { @MainActor in
-            while !waiting.isEmpty { await paste(waiting.removeFirst()) }
+            while !waiting.isEmpty {
+                let next = waiting.removeFirst()
+                await paste(next.text, next.done)
+            }
             drainTask = nil
         }
     }

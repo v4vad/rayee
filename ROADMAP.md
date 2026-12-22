@@ -10,6 +10,11 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **Parakeet is the new recommended speech model** (NVIDIA's, improved by Moondream): fewer mistakes than Whisper small and faster. New installs get it; existing ones keep their model until you pick another. Why: [docs/how-it-works.md](docs/how-it-works.md).
 - **The speech model leaves memory after 15 minutes without a dictation** and comes back when you start recording. If it isn't back in time, Apple's recognizer writes that one.
 - **"Download & Use" now does both:** the model you had stays in use until the new one is downloaded.
+- **"Copy Last Dictation" in the menu**, with its first few words.
+- **"Pasted" is more often true:** if you're clearly not in a place that takes text, such as files in Finder, the Copy card appears instead.
+- **"Didn't hear anything"** shows for 3 seconds, with the microphone that was used, when a recording has no words.
+- **New History page:** by day, whole messages, a Copy button that's always there, and undo for Delete.
+- **New Speech Model page:** four models with plain names and a reason for each. Downloads can be cancelled, and sizes are now the real ones (Whisper Small is 486 MB, not 244).
 - **Apple's recognizer is a speech model you can choose**, and it fills in when another model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
 - **Starts without the internet:** a model that's on the Mac loads from disk. Settings lists what's on this Mac when offline too.
 - **The speech model loads when Rayee starts**, not at the first dictation, so the first one is faster.

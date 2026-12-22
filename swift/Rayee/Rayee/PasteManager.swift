@@ -26,41 +26,58 @@ class PasteManager: ObservableObject {
     // MARK: - Paste Operations
 
     /// Paste text to the currently focused application, and return once the user's clipboard is back.
-    /// This works by: 1) Copying text to clipboard, 2) Simulating Cmd+V, 3) Restoring the clipboard.
+    /// This works by: 1) Checking that something takes text, 2) Copying text to clipboard,
+    /// 3) Simulating Cmd+V, 4) Restoring the clipboard. `done` is called once, with whether ⌘V was sent.
     /// Callers paste one text at a time (see DeliveryLine), so two pastes never share the clipboard.
     @MainActor
-    func paste(_ text: String) async {
+    func paste(_ text: String, done: (Bool) -> Void) async {
         guard !text.isEmpty else {
             print("PasteManager: Empty text, nothing to paste")
+            done(false)
             return
         }
 
         guard hasAccessibilityPermission() else {
             print("PasteManager: No accessibility permission")
+            done(false)
             return
         }
 
-        // Step 1: Remember what the user had copied, then put our text on the clipboard
+        // A held modifier (e.g. Option from the hotkey) would turn Cmd+V into another shortcut
+        await waitForModifiers()
+
+        // Step 1: Look now, at the last moment, because the user may have moved to another app
+        guard await PasteTargetDetector.check() != .clearlyNo else {
+            AppLogger.log("Nowhere to paste", category: "paste")
+            done(false)
+            return
+        }
+
+        // Step 2: Remember what the user had copied, then put our text on the clipboard
         let pasteboard = NSPasteboard.general
         let snapshot = ClipboardSnapshot(of: pasteboard)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         let ourChangeCount = pasteboard.changeCount
 
-        // Step 2: Small delay to ensure the clipboard is ready, then paste
+        // Step 3: Small delay to ensure the clipboard is ready, then paste
         try? await Task.sleep(for: .milliseconds(50))
-
-        // A held modifier (e.g. Option from the hotkey) would turn Cmd+V into another shortcut
-        await ModifierWait.untilReleased(
-            isHeld: { Self.modifierKeysHeld() },
-            sleep: { try? await Task.sleep(for: $0) })
+        await waitForModifiers()
         await simulatePaste(text: text)
+        done(true)
 
-        // Step 3: Give the user's clipboard back, unless something new was copied meanwhile
+        // Step 4: Give the user's clipboard back, unless something new was copied meanwhile
         try? await Task.sleep(for: .seconds(Config.clipboardRestoreDelay))
         if pasteboard.changeCount == ourChangeCount {
             snapshot.restore(to: pasteboard)
         }
+    }
+
+    @MainActor
+    private func waitForModifiers() async {
+        await ModifierWait.untilReleased(
+            isHeld: { Self.modifierKeysHeld() },
+            sleep: { try? await Task.sleep(for: $0) })
     }
 
     /// Whether ⌘, ⌥, ⌃ or ⇧ is physically held down right now

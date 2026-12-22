@@ -8,7 +8,7 @@ final class DictationDeliveryTests: XCTestCase {
 
     private func makeLine() -> (DeliveryLine, () -> [String]) {
         var pasted: [String] = []
-        let line = DeliveryLine(paste: { text in
+        let line = DeliveryLine(paste: { text, _ in
             pasted.append(text)
             await Task.yield()
         })
@@ -17,7 +17,7 @@ final class DictationDeliveryTests: XCTestCase {
 
     func testAPasteWaitsForThePreviousPasteToFinish() async {
         var log: [String] = []
-        let line = DeliveryLine(paste: { text in
+        let line = DeliveryLine(paste: { text, _ in
             log.append("start \(text)")
             for _ in 0..<5 { await Task.yield() }
             log.append("end \(text)")
@@ -35,6 +35,17 @@ final class DictationDeliveryTests: XCTestCase {
         line.add("two")
         await line.idle()
         XCTAssertEqual(pasted(), ["one", "two"])
+    }
+
+    func testEachDictationHearsWhetherItWasPasted() async {
+        var heard: [String] = []
+        let line = DeliveryLine(paste: { text, done in
+            await Task.yield()
+            done(text != "nowhere")
+        })
+        for text in ["one", "nowhere", "two"] { line.add(text) { heard.append("\(text) \($0)") } }
+        await line.idle()
+        XCTAssertEqual(heard, ["one true", "nowhere false", "two true"])
     }
 
     // MARK: - Waiting for modifier keys

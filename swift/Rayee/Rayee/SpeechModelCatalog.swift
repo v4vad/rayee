@@ -23,7 +23,7 @@ enum FluidAudioModel: String, CaseIterable {
 
     var description: String {
         switch self {
-        case .parakeetUltra: return "Fast and accurate in English and 24 other European languages"
+        case .parakeetUltra: return "Fast, and among the most accurate in our tests. Knows English and 24 other European languages, but not Telugu."
         }
     }
 
@@ -51,14 +51,24 @@ enum SpeechModelCatalog {
     /// and fast. The reasons are in docs/how-it-works.md.
     static let recommended = FluidAudioModel.parakeetUltra.rawValue
 
-    /// The plain name shown in Settings
+    /// The plain name shown in Settings and History
     static func name(for id: String) -> String {
-        FluidAudioModel(rawValue: id)?.name ?? "Whisper \(WhisperModelCatalog.shortName(for: id))"
+        FluidAudioModel(rawValue: id)?.name ?? WhisperModelCatalog.name(for: id)
     }
 
+    /// Why to pick it, in a sentence or two. What it says about accuracy comes from our own small test
+    /// (Indian-accented English, December 2026); see docs/how-it-works.md.
     static func description(for id: String) -> String {
-        let text = FluidAudioModel(rawValue: id)?.description ?? WhisperModelCatalog.description(for: id)
-        return id == recommended ? "Recommended — \(text.prefix(1).lowercased() + text.dropFirst())" : text
+        FluidAudioModel(rawValue: id)?.description ?? WhisperModelCatalog.description(for: id)
+    }
+
+    static let appleDescription =
+        "Built into macOS, so it uses the least memory. A bit less accurate than Parakeet in our tests."
+
+    /// Only Whisper models can be told about the words in the Dictionary
+    static func usesDictionary(_ choice: SpeechModelChoice) -> Bool {
+        guard case .downloaded(let id) = choice else { return false }
+        return FluidAudioModel(rawValue: id) == nil
     }
 
     /// Download size in MB
@@ -66,12 +76,9 @@ enum SpeechModelCatalog {
         FluidAudioModel(rawValue: id)?.sizeMB ?? WhisperModelCatalog.estimatedSizeMB(for: id)
     }
 
-    /// The models Settings shows first: the recommended one, Whisper's best for this Mac, a smaller and
-    /// a smallest one, and whichever is in use. The rest sit behind "All models".
-    static func featured(bestWhisper: String, selected: String, available: [String]) -> [String] {
-        var seen = Set<String>()
-        return [recommended, bestWhisper, WhisperModelCatalog.legacyDefault, "openai_whisper-base", selected]
-            .filter { available.contains($0) && seen.insert($0).inserted }
+    /// The few models Settings shows, best choice first. The rest sit behind "All models".
+    static func shortList(bestWhisper: String) -> [SpeechModelChoice] {
+        [.downloaded(recommended), .apple, .downloaded(WhisperModelCatalog.legacyDefault), .downloaded(bestWhisper)]
     }
 
     /// Saves a speech model choice once, for installs that don't have one yet.
@@ -105,41 +112,59 @@ enum WhisperModelCatalog {
     /// The default before v0.9. Existing installs that never picked a model keep it.
     static let legacyDefault = "openai_whisper-small"
 
-    static func shortName(for name: String) -> String {
-        name.replacingOccurrences(of: "openai_whisper-", with: "")
-            .replacingOccurrences(of: "distil-whisper_distil-", with: "distil-")
+    /// A plain name, such as "Whisper Small" or "Whisper Large (turbo)". Also reads the names old versions of
+    /// Rayee saved in History, such as "small". A name it doesn't know stays as it is.
+    static func name(for id: String) -> String {
+        guard let size = ["large", "medium", "small", "base", "tiny"].first(where: id.contains) else { return id }
+        var name = (id.contains("distil") ? "Distil-Whisper " : "Whisper ") + size.capitalized
+        // OpenAI's own turbo model goes by its date
+        if id.contains("v20240930") { return name + " (turbo)" }
+        if let version = ["v2", "v3"].first(where: id.contains) { name += " \(version)" }
+        if id.contains("turbo") { name += " (turbo)" }
+        if id.contains(".en") { name += " (English)" }
+        return name
     }
 
-    /// Download size in MB. Compressed models carry their size in the name, e.g. "..._632MB".
+    /// Hugging Face's sizes in MB for models whose name doesn't say, checked in December 2026
+    private static let sizes = [
+        "openai_whisper-tiny": 77, "openai_whisper-tiny.en": 153, "openai_whisper-base": 147,
+        "openai_whisper-small": 486, "openai_whisper-medium": 1530,
+        "openai_whisper-large-v3-v20240930": 1620, "openai_whisper-large-v3-v20240930_turbo": 1638,
+        "distil-whisper_distil-large-v3": 1515, "distil-whisper_distil-large-v3_turbo": 1527,
+    ]
+
+    /// Download size in MB. Compressed models carry theirs in the name, e.g. "..._632MB".
     static func estimatedSizeMB(for name: String) -> Int {
-        if let range = name.range(of: #"_(\d+)MB$"#, options: .regularExpression) {
-            let digits = name[range].dropFirst().dropLast(2)
-            if let size = Int(digits) { return size }
-        }
-        if name.contains("distil-large") { return 756 }
-        if name.contains("distil-medium") { return 394 }
-        if name.contains("distil-small") { return 166 }
-        if name.contains("large") { return 1600 }
-        if name.contains("medium") { return 793 }
-        if name.contains("small") { return 244 }
-        if name.contains("base") { return 145 }
-        if name.contains("tiny") { return 75 }
-        return 244
+        if let range = name.range(of: #"_(\d+)MB$"#, options: .regularExpression),
+           let size = Int(name[range].dropFirst().dropLast(2)) { return size }
+        if let size = sizes[name] { return size }
+        if name.contains("distil-large") { return 1515 }
+        if name.contains("distil-medium") { return 790 }
+        if name.contains("distil-small") { return 330 }
+        if name.contains("large") { return 3100 }
+        if name.contains("medium") { return 1530 }
+        if name.contains("base") { return 147 }
+        if name.contains("tiny") { return 77 }
+        return 486
     }
 
-    /// One-line description for the Models tab.
+    /// Why to pick it, for Settings
     static func description(for name: String) -> String {
-        if name.contains("distil-large") { return "Distilled large, English only" }
-        if name.contains("distil-medium") { return "Distilled medium, English only" }
-        if name.contains("distil-small") { return "Distilled small, English only" }
-        if name.contains("turbo") { return "Fast large model, great accuracy" }
-        if name.contains("large-v3") { return "Highest accuracy, slowest" }
-        if name.contains("large-v2") { return "High accuracy, large size" }
-        if name.contains("medium") { return "Good accuracy, moderate speed" }
-        if name.contains("small") { return "Balanced speed and accuracy" }
-        if name.contains("base") { return "Fast with reasonable accuracy" }
-        if name.contains("tiny") { return "Fastest, lower accuracy" }
-        return "WhisperKit model"
+        if name.contains("distil") { return "A smaller, faster cut of Whisper. English only." }
+        if name.contains("v20240930") {
+            return "More accurate than Whisper Small in our tests, but slower. Knows many languages, including Telugu."
+        }
+        if name.contains("large-v2") { return "An older large model. Slow." }
+        if name.contains("large") { return "Bigger and slower than Whisper Large (turbo)." }
+        let languages = name.contains(".en") ? "English only." : "Knows many languages, including Telugu."
+        if name.contains("medium") { return "Between Whisper Small and Large in size. \(languages)" }
+        if name.contains("small") {
+            return name.contains(".en") ? "Whisper Small for English only."
+                : "\(languages) Makes more mistakes than Whisper Large (turbo)."
+        }
+        if name.contains("base") { return "Small, but makes more mistakes than Whisper Small. \(languages)" }
+        if name.contains("tiny") { return "The smallest. Expect more mistakes. \(languages)" }
+        return "A Whisper model."
     }
 }
 
