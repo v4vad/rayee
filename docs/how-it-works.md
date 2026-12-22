@@ -56,7 +56,7 @@ Sparkle reads `appcast.xml` from the `main` branch. A downloaded update installs
 | No "stop at a natural pause" | The user pauses to think. They stop with the hotkey. |
 | No fast-mode switch | WhisperKit already decodes greedily; the switch could do nothing. |
 | No AI clean-up (Smart Dictation removed, Dec 2026) | In the user's history it changed nothing or only punctuation 78% of the time, and at least 9 of 446 results were badly wrong (it answered the dictation or made up text). Fixed rules are predictable, and the app is far smaller. |
-| WhisperKit is pinned to one exact commit | It has no fixed version here, and would otherwise move by itself on a fresh checkout. |
+| WhisperKit and Sparkle follow releases (from 1.2.0 and 2.11.0, below the next major version) | A fresh checkout may pick up a newer minor release, so read its notes for changed defaults. We keep WhisperKit 1.2.0's own: quiet, uncertain stretches now count as silence, and speech that starts late in a window is kept. |
 | No log file | The user felt a log "might seem shady". |
 | Rejected: trimming trailing silence before transcription, changing the clipboard backup | User decisions. |
 | Never make the user grant microphone or Accessibility again | Test builds signed differently count as a new app to macOS, so avoid them on the user's Mac. |
