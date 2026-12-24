@@ -9,8 +9,9 @@ What happens on each dictation, the rules each part must keep, and the decisions
 3. **Live preview** (optional, on by default). `LiveTranscriber` feeds the same audio to Apple's on-device recognizer and shows draft words in the recorder. See the rules below.
 4. **Transcription.** The chosen speech model turns the audio into text: Parakeet, a Whisper model, or Apple's recognizer. If a downloaded model can't (not loaded, failed, or still loading 1 s after you stop), Apple's text is used. `DictationTranscription` decides.
 5. **Tidying.** `TranscriptTidy` applies a few fixed rules: it removes tags such as `[BLANK_AUDIO]`, capitalizes the first letter and adds a final full stop if there's no punctuation. Text that was only a tag counts as nothing said: nothing is saved, and the recorder shows "Didn't hear anything" with the microphone's name for 3 s. The same goes for a recording without speech.
-6. **Delivery.** `DeliveryLine` pastes one dictation at a time, in the order spoken. Just before pasting, `PasteTargetDetector` asks macOS what has the keyboard. Only if that clearly takes no text does the recorder show a Copy card instead. Otherwise `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. The next recording can start meanwhile.
-7. **History.** The tidied text is saved in SQLite at `~/.rayee/history.db`, with the model that really wrote it. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
+6. **Correcting.** `WordCorrections` swaps the wrong spellings listed in Settings → Dictionary for the right ones, whichever model wrote the text.
+7. **Delivery.** `DeliveryLine` pastes one dictation at a time, in the order spoken. Just before pasting, `PasteTargetDetector` asks macOS what has the keyboard. Only if that clearly takes no text does the recorder show a Copy card instead. Otherwise `PasteManager` pastes (clipboard + Cmd+V) and puts the user's own clipboard back 1 s later. The next recording can start meanwhile.
+8. **History.** The tidied and corrected text is saved in SQLite at `~/.rayee/history.db`, with the model that really wrote it. Rows from before the AI clean-up was removed may also hold the original text (`original_text`), which History still shows.
 
 ## Rules that must hold
 
@@ -68,6 +69,15 @@ What happens on each dictation, the rules each part must keep, and the decisions
 **Tidying**
 - Fixed rules only. They never add, change or drop a spoken word.
 
+**Corrections** (`WordCorrections`)
+- Whole words only, in any language, ignoring capitals. Punctuation next to the words stays. Any run of spaces counts as one; a hyphen isn't a space.
+- The longest wrong spelling wins, and the result of a correction is never corrected again.
+- They run after tidying, so the right spelling comes out exactly as entered, even at the start of a sentence.
+- What the user enters is plain text, never a pattern.
+- The live words aren't corrected: they're only a preview.
+- "Correct a Word…" in History also changes that dictation's saved text, never its `original_text`.
+- Saved in the app's settings under `corrections`, a dictionary of wrong → right. Rayee reads it when it starts.
+
 **Unit tests**
 - They run inside a hidden copy of Rayee that shares the installed app's settings, so `Config.isRunningTests` keeps them away from saved settings, `~/.rayee` and the hotkey.
 - `RealSpeechTests` runs the real models on copies you make for it, one part with the network cut off. It's skipped unless asked for; see the file.
@@ -97,6 +107,7 @@ Sparkle reads `appcast.xml` from the `main` branch. A downloaded update installs
 | Apple's recognizer is a choice, and the fallback for the others | The user always gets their words, and Rayee can stay light with no model of its own. No model is removed because another does better. |
 | Parakeet Ultra is the recommended model (Dec 2026) | In our test on Indian-accented English it got 3.7% of words wrong (Whisper small 8.5%, turbo 5.1%), wrote nothing on silence, and took about 0.05 s for 8 s of speech. Cohere Nano was as accurate with better punctuation, but was two weeks old and marked beta. |
 | Dictionary words don't reach Parakeet | Tested on 100 computer-voice clips. The library's built-in word boost got 32 of 50 names right with and without it, and changed ordinary words ("Bangles" to "Bengals", "My cook" to "May cook"). Its other method needs a second model of about 100 MB. |
+| Corrections are plain swaps the user enters, with none built in | Models get ordinary words right but not names, and only Whisper takes hints. Swaps work with every model and are predictable. Everyone's names differ. |
 | FluidAudio is linked without its text-to-speech, speaker and number-formatting parts | Its package "traits" are empty in the Xcode project. Keep them so, or the app grows. Release builds also strip debug symbols. |
 | Telugu preview shows English letters; the paste is Telugu script | That's what Apple returns. Revisit after real Telugu use. |
 | Apple's language is a setting (default English (India)) | Apple's recognizer needs one language per recording; Whisper still detects the language by itself. |

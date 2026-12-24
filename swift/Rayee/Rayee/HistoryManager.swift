@@ -119,6 +119,22 @@ class HistoryManager: ObservableObject {
         }
     }
 
+    /// Puts words right in the saved text of one dictation. The original text of old dictations stays as it is.
+    func correct(_ record: TranscriptionRecord, with corrections: WordCorrections) {
+        let text = corrections.apply(to: record.text)
+        guard text != record.text, run("UPDATE transcriptions SET text = ? WHERE id = ?;", bind: {
+            sqlite3_bind_text($0, 1, text, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text($0, 2, record.id.uuidString, -1, SQLITE_TRANSIENT)
+        }) else { return }
+        if let index = transcriptions.firstIndex(where: { $0.id == record.id }) {
+            transcriptions[index] = TranscriptionRecord(
+                id: record.id, text: text, timestamp: record.timestamp, modelUsed: record.modelUsed,
+                originalText: record.originalText, transformationsApplied: record.transformationsApplied)
+        }
+        newest = fetchNewest()
+        if isLoadingMore { reload() }   // The page being read now may still have the old text
+    }
+
     /// Puts the dictations deleted last back where they were.
     func undoDelete() {
         let restored = recentlyDeleted.filter(insert)

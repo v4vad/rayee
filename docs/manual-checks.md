@@ -77,8 +77,11 @@ These must show the Copy card:
 ## Settings
 
 - [ ] Sidebar: selecting items works and the window sizes sensibly. Opening a menu link while Settings is already open goes to the right page.
+- [ ] Dictionary: add a correction for a name Rayee gets wrong, then dictate it with Parakeet and with Apple: the right spelling is pasted and in History. Edit it, then remove it.
+- [ ] Dictionary: with a Whisper model, the words to listen for are still there and still help.
+- [ ] History: right-click a dictation → Correct a Word…, and the same with ⌘E. After Save, the dictation shows the right word and the correction is in Dictionary.
 - [ ] Menu: "Copy Last Dictation" shows the first words of your newest dictation, also right after restarting Rayee, and ⌘V pastes all of it.
 - [ ] History: search works, and scrolling down loads older days. An old dictation that Smart Dictation changed offers "Show original" when opened.
-- [ ] History by keyboard: arrows select, Return opens, ⌘C copies ("Copied" shows), Delete deletes, ⌘Z brings it back. Right-click has Copy and Delete.
-- [ ] History with VoiceOver: each dictation reads its words and time, and offers Copy and Delete as actions.
+- [ ] History by keyboard: arrows select, Return opens, ⌘C copies ("Copied" shows), Delete deletes, ⌘Z brings it back. Right-click has Copy, Correct a Word… and Delete.
+- [ ] History with VoiceOver: each dictation reads its words and time, and offers Copy, Correct a Word and Delete as actions.
 - [ ] History → "…" → Clear All History asks first. (Cancel it, unless you mean it.)

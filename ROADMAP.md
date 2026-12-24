@@ -13,6 +13,7 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **"Copy Last Dictation" in the menu**, with its first few words.
 - **"Pasted" is more often true:** if you're clearly not in a place that takes text, such as files in Finder, the Copy card appears instead.
 - **"Didn't hear anything"** shows for 3 seconds, with the microphone that was used, when a recording has no words.
+- **Corrections in Settings → Dictionary:** "when Rayee writes X, write Y instead", for names. They work with every speech model. In History, right-click a dictation (or press ⌘E) → Correct a Word… to add one and fix that dictation too.
 - **New History page:** by day, whole messages, a Copy button that's always there, and undo for Delete.
 - **New Speech Model page:** four models with plain names and a reason for each. Downloads can be cancelled, and sizes are now the real ones (Whisper Small is 486 MB, not 244).
 - **Apple's recognizer is a speech model you can choose**, and it fills in when another model isn't ready. The shortcut works while a model is loading. History shows which model wrote each dictation.
@@ -26,7 +27,7 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
 - **"Pasted" can flash briefly** at the start of a new recording.
 - **Apple's language isn't downloaded by itself on Macs that are already set up.** If it's missing, there are no live words and no fallback until Settings → Recording is opened or Try Again is pressed. New setups download it.
-- **Dictionary words reach only Whisper models**, not Parakeet or Apple's recognizer.
+- **Dictionary words reach only Whisper models**, not Parakeet or Apple's recognizer. Corrections work with all of them.
 - **Parakeet has no Telugu.** Use a Whisper model for it.
 
 ## Hands-on checks

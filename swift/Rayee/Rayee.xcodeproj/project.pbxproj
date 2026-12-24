@@ -60,6 +60,8 @@
 		A1000110001 /* FluidAudioSpeechModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000110000 /* FluidAudioSpeechModel.swift */; };
 		A1000140001 /* WhisperSpeechModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000140000 /* WhisperSpeechModel.swift */; };
 		A1000160001 /* HistoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000160000 /* HistoryList.swift */; };
+		A1000180001 /* WordCorrections.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000180000 /* WordCorrections.swift */; };
+		A1000190001 /* CorrectionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000190000 /* CorrectionSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -127,6 +129,8 @@
 		A1000110000 /* FluidAudioSpeechModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FluidAudioSpeechModel.swift; sourceTree = "<group>"; };
 		A1000140000 /* WhisperSpeechModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperSpeechModel.swift; sourceTree = "<group>"; };
 		A1000160000 /* HistoryList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryList.swift; sourceTree = "<group>"; };
+		A1000180000 /* WordCorrections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCorrections.swift; sourceTree = "<group>"; };
+		A1000190000 /* CorrectionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorrectionSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -192,6 +196,8 @@
 				A1000530000 /* VocabularySettingsTab.swift */,
 				A1000400000 /* HotkeyPickerView.swift */,
 				A1000520000 /* UpdateManager.swift */,
+				A1000190000 /* CorrectionSheet.swift */,
+				A1000180000 /* WordCorrections.swift */,
 				A1000160000 /* HistoryList.swift */,
 				A1000140000 /* WhisperSpeechModel.swift */,
 				A1000110000 /* FluidAudioSpeechModel.swift */,
@@ -380,6 +386,8 @@
 				A1000530001 /* VocabularySettingsTab.swift in Sources */,
 				A1000400001 /* HotkeyPickerView.swift in Sources */,
 				A1000520001 /* UpdateManager.swift in Sources */,
+				A1000190001 /* CorrectionSheet.swift in Sources */,
+				A1000180001 /* WordCorrections.swift in Sources */,
 				A1000160001 /* HistoryList.swift in Sources */,
 				A1000140001 /* WhisperSpeechModel.swift in Sources */,
 				A1000110001 /* FluidAudioSpeechModel.swift in Sources */,

@@ -285,6 +285,7 @@ class TranscriptionCoordinator: ObservableObject {
         isTranscribing = true
         let language = language
         let vocabulary = settings.vocabularyList
+        let corrections = settings.corrections
         let transcription = DictationTranscription(
             choice: choice,
             modelIsLoaded: { await SpeechModelManager.shared.isLoaded(within: $0) },
@@ -300,11 +301,17 @@ class TranscriptionCoordinator: ObservableObject {
             do {
                 let heard = try await transcription.run()
                 self.handleTranscriptionSuccess(
-                    TranscriptTidy.tidy(heard.text), model: heard.model, microphone: microphone)
+                    Self.finalText(heard.text, corrections: corrections), model: heard.model, microphone: microphone)
             } catch {
                 self.handleTranscriptionError(error)
             }
         }
+    }
+
+    /// The text to paste and save, whichever model wrote it. Corrections come last, so that tidying
+    /// can't capitalize a name the user wants in small letters.
+    static func finalText(_ heard: String, corrections: WordCorrections) -> String {
+        corrections.apply(to: TranscriptTidy.tidy(heard))
     }
 
     /// Handle successful transcription

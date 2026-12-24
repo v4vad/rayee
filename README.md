@@ -20,7 +20,7 @@ Rayee updates itself: new versions download in the background and install when y
 - **Notch recorder** - A small recorder grows out of the notch while you dictate (a floating capsule on screens without a notch)
 - **Live preview** - See your words in the recorder as you speak (English, Telugu and more, using macOS's own recognizer)
 - **Auto-paste** - The text goes where your cursor is. When there's nowhere to paste, Rayee shows it with a Copy button, and your clipboard is put back afterwards
-- **Dictionary** - Teach it names, jargon and technical terms (used by the Whisper models)
+- **Dictionary** - Correct names it gets wrong ("write Y instead of X"), with every speech model. Whisper models can also be given names and technical terms to listen for
 - **History** - Search and copy past dictations
 - **Stops by itself** - Recording ends when you stop talking for a while (you choose how long), or press the hotkey again
 
