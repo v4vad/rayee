@@ -74,6 +74,26 @@ final class HistoryManagerTests: XCTestCase {
         XCTAssertEqual(reopened.transcriptions.map(\.text), ["Apples."])
     }
 
+    // MARK: - Correcting a word
+
+    func testCorrectingADictationSavesItAndKeepsTheOriginal() throws {
+        makeOldDatabase()
+        let history = HistoryManager(dbPath: dbPath)
+        waitForRows(history, 1)
+        history.saveTranscription(text: "Say hello.", model: "small")
+        let old = try XCTUnwrap(history.transcriptions.last)
+
+        history.correct(old, with: WordCorrections(["hello": "Goodbye"]))
+        XCTAssertEqual(history.transcriptions.map(\.text), ["Say hello.", "Goodbye there."], "only that dictation")
+        XCTAssertEqual(history.transcriptions.last?.originalText, "um hello there")
+        history.correct(try XCTUnwrap(history.newest), with: WordCorrections(["hello": "hi"]))
+        XCTAssertEqual(history.newest?.text, "Say hi.")
+
+        let reopened = HistoryManager(dbPath: dbPath)
+        waitForRows(reopened, 2)
+        XCTAssertEqual(reopened.transcriptions, history.transcriptions)
+    }
+
     // MARK: - Deleting and undo
 
     func testUndoBringsBackEverythingAboutADictation() throws {

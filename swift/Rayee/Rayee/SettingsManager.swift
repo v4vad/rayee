@@ -18,6 +18,7 @@ enum SettingsKey {
     static let selectedModel = "selectedModel"
     static let autoPasteEnabled = "autoPasteEnabled"
     static let vocabularyList = "vocabularyList"
+    static let corrections = "corrections"
     static let soundsEnabled = "soundsEnabled"
     static let silenceDuration = "silenceDuration"
     // Removed settings; only migrateRemovedSettings reads them
@@ -127,6 +128,8 @@ struct HotkeyConfig: Equatable, Codable {
 class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
 
+    private let defaults: UserDefaults
+
     // The hotkey combination for starting transcription
     @Published var hotkeyConfig: HotkeyConfig {
         didSet { saveHotkeyConfig() }
@@ -134,47 +137,52 @@ class SettingsManager: ObservableObject {
 
     // Whether to automatically paste text after transcription
     @Published var autoPasteEnabled: Bool {
-        didSet { UserDefaults.standard.set(autoPasteEnabled, forKey: SettingsKey.autoPasteEnabled) }
+        didSet { defaults.set(autoPasteEnabled, forKey: SettingsKey.autoPasteEnabled) }
     }
 
     // Custom vocabulary words to improve transcription accuracy
     @Published var vocabularyList: [String] {
-        didSet { UserDefaults.standard.set(vocabularyList, forKey: SettingsKey.vocabularyList) }
+        didSet { defaults.set(vocabularyList, forKey: SettingsKey.vocabularyList) }
+    }
+
+    // Names and words to put right in every dictation: a plain dictionary of wrong spelling → right spelling
+    @Published var corrections: WordCorrections {
+        didSet { defaults.set(corrections.entries, forKey: SettingsKey.corrections) }
     }
 
     // Whether to play audio feedback sounds
     @Published var soundsEnabled: Bool {
-        didSet { UserDefaults.standard.set(soundsEnabled, forKey: SettingsKey.soundsEnabled) }
+        didSet { defaults.set(soundsEnabled, forKey: SettingsKey.soundsEnabled) }
     }
 
     // How long to wait after speech stops before ending recording (in seconds)
     @Published var silenceDuration: Double {
-        didSet { UserDefaults.standard.set(silenceDuration, forKey: SettingsKey.silenceDuration) }
+        didSet { defaults.set(silenceDuration, forKey: SettingsKey.silenceDuration) }
     }
 
     // Whether the user has completed the first-launch setup
     @Published var hasCompletedSetup: Bool {
-        didSet { UserDefaults.standard.set(hasCompletedSetup, forKey: SettingsKey.hasCompletedSetup) }
+        didSet { defaults.set(hasCompletedSetup, forKey: SettingsKey.hasCompletedSetup) }
     }
 
     // Whether adaptive VAD is enabled (auto-calibrates silence threshold for 200ms at recording start)
     @Published var adaptiveVADEnabled: Bool {
-        didSet { UserDefaults.standard.set(adaptiveVADEnabled, forKey: SettingsKey.adaptiveVADEnabled) }
+        didSet { defaults.set(adaptiveVADEnabled, forKey: SettingsKey.adaptiveVADEnabled) }
     }
 
     // Where the recorder appears: out of the notch when there is one, or always floating under the menu bar
     @Published var recorderStyle: RecorderStyle {
-        didSet { UserDefaults.standard.set(recorderStyle.rawValue, forKey: SettingsKey.recorderStyle) }
+        didSet { defaults.set(recorderStyle.rawValue, forKey: SettingsKey.recorderStyle) }
     }
 
     // Show draft words in the recorder while speaking
     @Published var livePreviewEnabled: Bool {
-        didSet { UserDefaults.standard.set(livePreviewEnabled, forKey: SettingsKey.livePreviewEnabled) }
+        didSet { defaults.set(livePreviewEnabled, forKey: SettingsKey.livePreviewEnabled) }
     }
 
     // Language for the live preview (BCP-47)
     @Published var livePreviewLanguage: String {
-        didSet { UserDefaults.standard.set(livePreviewLanguage, forKey: SettingsKey.livePreviewLanguage) }
+        didSet { defaults.set(livePreviewLanguage, forKey: SettingsKey.livePreviewLanguage) }
     }
 
     private static let fwToWhisperKitNames: [String: String] = [
@@ -191,31 +199,34 @@ class SettingsManager: ObservableObject {
 
     var selectedSpeechModel: String {
         get {
-            if let saved = UserDefaults.standard.string(forKey: SettingsKey.selectedSpeechModel) {
+            if let saved = defaults.string(forKey: SettingsKey.selectedSpeechModel) {
                 return saved
             }
             // Migrate from old FasterWhisper name; unmapped old names fall back to the old default
-            if let oldName = UserDefaults.standard.string(forKey: SettingsKey.selectedModel) {
+            if let oldName = defaults.string(forKey: SettingsKey.selectedModel) {
                 let migrated = Self.fwToWhisperKitNames[oldName] ?? WhisperModelCatalog.legacyDefault
-                UserDefaults.standard.set(migrated, forKey: SettingsKey.selectedSpeechModel)
+                defaults.set(migrated, forKey: SettingsKey.selectedSpeechModel)
                 return migrated
             }
             return SpeechModelCatalog.recommended
         }
-        set { UserDefaults.standard.set(newValue, forKey: SettingsKey.selectedSpeechModel) }
+        set { defaults.set(newValue, forKey: SettingsKey.selectedSpeechModel) }
     }
 
-    private init() {
+    /// Everything uses `shared`; tests pass their own defaults, to stay away from the user's settings.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+
         // Unit tests share the installed app's saved settings, so they must not delete any
         if !Config.isRunningTests {
-            Self.migrateRemovedSettings(in: UserDefaults.standard)
+            Self.migrateRemovedSettings(in: defaults)
         }
 
         // Load saved settings or use defaults
 
         // Load hotkey configuration
-        let savedModifiers = UserDefaults.standard.object(forKey: SettingsKey.hotkeyModifiers) as? UInt32
-        let savedKeyCode = UserDefaults.standard.object(forKey: SettingsKey.hotkeyKeyCode) as? UInt32
+        let savedModifiers = defaults.object(forKey: SettingsKey.hotkeyModifiers) as? UInt32
+        let savedKeyCode = defaults.object(forKey: SettingsKey.hotkeyKeyCode) as? UInt32
 
         if let modifiers = savedModifiers, let keyCode = savedKeyCode {
             self.hotkeyConfig = HotkeyConfig(modifiers: modifiers, keyCode: keyCode)
@@ -224,31 +235,35 @@ class SettingsManager: ObservableObject {
         }
 
         // Load auto-paste setting (default: enabled)
-        if UserDefaults.standard.object(forKey: SettingsKey.autoPasteEnabled) != nil {
-            self.autoPasteEnabled = UserDefaults.standard.bool(forKey: SettingsKey.autoPasteEnabled)
+        if defaults.object(forKey: SettingsKey.autoPasteEnabled) != nil {
+            self.autoPasteEnabled = defaults.bool(forKey: SettingsKey.autoPasteEnabled)
         } else {
             self.autoPasteEnabled = true
         }
 
         // Load vocabulary list (default: empty)
-        self.vocabularyList = UserDefaults.standard.stringArray(forKey: SettingsKey.vocabularyList) ?? []
+        self.vocabularyList = defaults.stringArray(forKey: SettingsKey.vocabularyList) ?? []
+
+        // Load corrections (default: none). They can be set by hand, so skip whatever isn't text
+        self.corrections = WordCorrections(
+            (defaults.dictionary(forKey: SettingsKey.corrections) ?? [:]).compactMapValues { $0 as? String })
 
         // Load sounds setting (default: enabled)
-        if UserDefaults.standard.object(forKey: SettingsKey.soundsEnabled) != nil {
-            self.soundsEnabled = UserDefaults.standard.bool(forKey: SettingsKey.soundsEnabled)
+        if defaults.object(forKey: SettingsKey.soundsEnabled) != nil {
+            self.soundsEnabled = defaults.bool(forKey: SettingsKey.soundsEnabled)
         } else {
             self.soundsEnabled = true
         }
 
         // Load silence duration setting (default: 30 seconds)
-        if let savedDuration = UserDefaults.standard.object(forKey: SettingsKey.silenceDuration) as? Double {
+        if let savedDuration = defaults.object(forKey: SettingsKey.silenceDuration) as? Double {
             self.silenceDuration = savedDuration
         } else {
             self.silenceDuration = 30.0
         }
 
         // Load setup completion flag (default: false)
-        let completedSetup = UserDefaults.standard.bool(forKey: SettingsKey.hasCompletedSetup)
+        let completedSetup = defaults.bool(forKey: SettingsKey.hasCompletedSetup)
         self.hasCompletedSetup = completedSetup
 
         // Save a speech model choice once. Existing installs keep the old default
@@ -262,7 +277,7 @@ class SettingsManager: ObservableObject {
         let preV071Models = home.appendingPathComponent("Documents/huggingface/models/argmaxinc/whisperkit-coreml")
         let fm = FileManager.default
         SpeechModelCatalog.pinDefaultIfNeeded(
-            in: UserDefaults.standard,
+            in: defaults,
             isExistingInstall: completedSetup
                 || fm.fileExists(atPath: legacyModelFolder.path)
                 || fm.fileExists(atPath: historyDB.path)
@@ -270,26 +285,26 @@ class SettingsManager: ObservableObject {
         )
 
         // Load adaptive VAD setting (default: false)
-        self.adaptiveVADEnabled = UserDefaults.standard.bool(forKey: SettingsKey.adaptiveVADEnabled)
+        self.adaptiveVADEnabled = defaults.bool(forKey: SettingsKey.adaptiveVADEnabled)
 
         // Load recorder style (default: automatic)
         self.recorderStyle = RecorderStyle(
-            rawValue: UserDefaults.standard.string(forKey: SettingsKey.recorderStyle) ?? "") ?? .automatic
+            rawValue: defaults.string(forKey: SettingsKey.recorderStyle) ?? "") ?? .automatic
 
         // Load live preview (on unless turned off)
-        if UserDefaults.standard.object(forKey: SettingsKey.livePreviewEnabled) != nil {
-            self.livePreviewEnabled = UserDefaults.standard.bool(forKey: SettingsKey.livePreviewEnabled)
+        if defaults.object(forKey: SettingsKey.livePreviewEnabled) != nil {
+            self.livePreviewEnabled = defaults.bool(forKey: SettingsKey.livePreviewEnabled)
         } else {
             self.livePreviewEnabled = true
         }
-        self.livePreviewLanguage = UserDefaults.standard.string(forKey: SettingsKey.livePreviewLanguage)
+        self.livePreviewLanguage = defaults.string(forKey: SettingsKey.livePreviewLanguage)
             ?? LivePreviewLanguages.defaultIdentifier
     }
 
     // Save hotkey configuration to UserDefaults
     private func saveHotkeyConfig() {
-        UserDefaults.standard.set(hotkeyConfig.modifiers, forKey: SettingsKey.hotkeyModifiers)
-        UserDefaults.standard.set(hotkeyConfig.keyCode, forKey: SettingsKey.hotkeyKeyCode)
+        defaults.set(hotkeyConfig.modifiers, forKey: SettingsKey.hotkeyModifiers)
+        defaults.set(hotkeyConfig.keyCode, forKey: SettingsKey.hotkeyKeyCode)
     }
 
     // Add a word to the vocabulary list
@@ -309,6 +324,7 @@ class SettingsManager: ObservableObject {
         hotkeyConfig = .default
         autoPasteEnabled = true
         vocabularyList = []
+        corrections = WordCorrections()
         soundsEnabled = true
         silenceDuration = 30.0
         adaptiveVADEnabled = false

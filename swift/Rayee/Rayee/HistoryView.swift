@@ -9,6 +9,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @ObservedObject var historyManager = HistoryManager.shared
+    var settings = SettingsManager.shared
 
     @State private var searchText = ""
     @State private var searchTask: DispatchWorkItem?
@@ -21,6 +22,9 @@ struct HistoryView: View {
     /// Dictations whose button says "Copied" right now
     @State private var copied: Set<UUID> = []
     @State private var copiedReset: Task<Void, Never>?
+
+    /// The dictation open in the "Correct a Word" sheet
+    @State private var correcting: TranscriptionRecord?
 
     @State private var showingClearConfirmation = false
     /// Decides what counts as Today
@@ -63,6 +67,12 @@ struct HistoryView: View {
         } message: {
             Text("This deletes every dictation in your history. You can't undo it.")
         }
+        .sheet(item: $correcting) { record in
+            CorrectionSheet(title: "Correct a Word", dictation: record.text) { wrong, right in
+                settings.corrections.set(wrong: wrong, right: right)
+                historyManager.correct(record, with: WordCorrections([wrong: right]))
+            }
+        }
         .onAppear { now = Date() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
             now = Date()
@@ -103,6 +113,10 @@ struct HistoryView: View {
         .contextMenu(forSelectionType: UUID.self) { ids in
             if !ids.isEmpty {
                 Button("Copy") { copy(ids) }
+                if ids.count == 1 {
+                    Button("Correct a Word…") { correct(ids) }
+                        .keyboardShortcut("e", modifiers: .command)
+                }
                 Button("Delete", role: .destructive) { delete(ids) }
             }
         } primaryAction: { ids in
@@ -112,6 +126,14 @@ struct HistoryView: View {
             guard !selection.isEmpty else { return .ignored }
             selection.forEach(toggle)
             return .handled
+        }
+        // ⌘E. The shortcut in the right-click menu only works while that menu is open
+        .background {
+            Button("Correct a Word…") { correct(selection) }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(selection.count != 1)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
         .onDeleteCommand { delete(selection) }
         .onCopyCommand {
@@ -132,6 +154,7 @@ struct HistoryView: View {
             onCopy: { copy([record.id]) }
         )
         .accessibilityAction(named: "Copy") { copy([record.id]) }
+        .accessibilityAction(named: "Correct a Word") { correct([record.id]) }
         .accessibilityAction(named: "Delete") { delete([record.id]) }
         .onAppear {
             if record.id == historyManager.transcriptions.last?.id { historyManager.loadNextPage() }
@@ -201,6 +224,12 @@ struct HistoryView: View {
             try? await Task.sleep(for: .seconds(1.5))
             if !Task.isCancelled { copied = [] }
         }
+    }
+
+    /// Opens the sheet for one dictation
+    private func correct(_ ids: Set<UUID>) {
+        guard ids.count == 1 else { return }
+        correcting = historyManager.transcriptions.first { ids.contains($0.id) }
     }
 
     private func delete(_ ids: Set<UUID>) {
