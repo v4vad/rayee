@@ -84,7 +84,7 @@ final class LiveTranscriptTests: XCTestCase {
 
     func testUpdatesOutsideListeningAreIgnored() {
         XCTAssertTrue(RecorderRules.acceptsLiveTranscript(in: .listening))
-        for phase: RecorderPhase in [.hidden, .transcribing, .cleaningUp, .pasted,
+        for phase: RecorderPhase in [.hidden, .transcribing, .pasted,
                                      .result(text: "x"), .error(message: "x", action: nil)] {
             XCTAssertFalse(RecorderRules.acceptsLiveTranscript(in: phase), "\(phase)")
         }

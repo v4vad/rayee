@@ -14,9 +14,13 @@ final class UserFacingErrorTests: XCTestCase {
         XCTAssertTrue(message.contains("microphone"))
     }
 
-    func testModelStillLoadingMessage() {
-        let message = UserFacingError.message(for: WhisperKitError.modelNotLoaded)
-        XCTAssertTrue(message.contains("still loading"))
+    func testWhenNoSpeechModelCanWorkTheMessageFitsAndOffersToTryAgain() {
+        for error in [SpeechUnavailableError.apple, .modelAndApple] {
+            let message = UserFacingError.message(for: error)
+            XCTAssertTrue(message.contains("Apple"), message)
+            XCTAssertLessThanOrEqual(message.count, RecorderLayout.charsPerLine * RecorderLayout.maxErrorLines)
+            XCTAssertEqual(UserFacingError.action(for: error)?.label, "Try Again")
+        }
     }
 
     func testUnknownErrorFallsBackToItsDescription() {
@@ -30,6 +34,6 @@ final class UserFacingErrorTests: XCTestCase {
 
     func testOtherErrorsHaveNoButton() {
         XCTAssertNil(UserFacingError.action(for: AudioRecorderError.engineStartFailed("-10868")))
-        XCTAssertNil(UserFacingError.action(for: WhisperKitError.modelNotLoaded))
+        XCTAssertNil(UserFacingError.action(for: NSError(domain: "test", code: 1)))
     }
 }

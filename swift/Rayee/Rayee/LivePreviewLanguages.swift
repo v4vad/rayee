@@ -2,8 +2,8 @@
 //  LivePreviewLanguages.swift
 //  Rayee
 //
-//  The languages Apple's recognizer can show live words in, and the work of
-//  reserving and downloading one. Used by Settings → Recording. Failures are logged, never shown.
+//  The languages Apple's recognizer understands, whether the chosen one is on this Mac, and the
+//  work of reserving and downloading it. One language serves the live words and Apple's own text.
 //
 
 import Foundation
@@ -16,12 +16,13 @@ struct LanguageOption: Identifiable, Equatable {
 
 @MainActor
 final class LivePreviewLanguages: ObservableObject {
-    static let defaultIdentifier = "en-IN"
+    static let shared = LivePreviewLanguages()
+    nonisolated static let defaultIdentifier = "en-IN"
 
     @Published private(set) var options: [LanguageOption] = []
     @Published private(set) var isAvailable = true
-    /// nil: not downloading. 0: started, but Apple reports no progress yet.
-    @Published private(set) var downloadProgress: Double?
+    /// The latest language asked about, and whether its speech files are on this Mac
+    @Published private(set) var state: AppleLanguageState = .checking
     /// True once `load()` has filled `options`
     @Published private(set) var hasLoaded = false
 
@@ -43,17 +44,32 @@ final class LivePreviewLanguages: ObservableObject {
         hasLoaded = true
     }
 
+    /// Looks whether a language's speech files are on this Mac. Never downloads.
+    func check(_ identifier: String) async {
+        guard currentTask == nil else { return }
+        let mine = generation
+        let found = await Self.lookUp(identifier)
+        if mine == generation { state = found }
+    }
+
+    private nonisolated static func lookUp(_ identifier: String) async -> AppleLanguageState {
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier))
+        else { return .unsupported }
+        return await LivePreviewPreparer.claimIfOnThisMac(locale) ? .ready : .needsDownload
+    }
+
     /// Keeps only the latest `identifier` reserved with Apple, and downloads its speech data if missing.
     /// Starts the work and returns; a newer pick cancels the one before it. The work belongs to the
     /// model, so leaving the Settings tab doesn't stop a first-time download.
     func choose(_ identifier: String) {
         currentTask?.cancel()
         generation += 1
+        if identifier != latestIdentifier || state != .ready { state = .checking }
         latestIdentifier = identifier
         // A new pick ends any earlier download display; its task is out of date now
         progressObservation?.invalidate()
         progressObservation = nil
-        downloadProgress = nil
         let mine = generation
         currentTask = Task { [weak self] in
             await self?.perform(identifier, generation: mine)
@@ -70,54 +86,62 @@ final class LivePreviewLanguages: ObservableObject {
     }
 
     private func perform(_ identifier: String, generation mine: Int) async {
-        var ownsProgress = false
-        defer {
-            if ownsProgress && mine == generation {
-                progressObservation?.invalidate()
-                progressObservation = nil
-                downloadProgress = nil
-            }
+        let found = await Self.lookUp(identifier)
+        guard isLatest(mine) else { return }
+        // "Needs download" isn't worth showing: the download starts right away
+        if found != .needsDownload { state = found }
+        guard found != .unsupported else {
+            AppLogger.log("Apple's recognizer doesn't support \(identifier)", category: "live")
+            currentTask = nil
+            return
         }
         do {
-            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier)) else {
-                AppLogger.log("Live preview language \(identifier) not supported", category: "live")
-                return
-            }
+            try await reserveAndDownload(identifier, generation: mine)
             guard isLatest(mine) else { return }
-            for reserved in await AssetInventory.reservedLocales
-            where reserved.identifier(.bcp47) != locale.identifier(.bcp47) {
-                await AssetInventory.release(reservedLocale: reserved)
-            }
-            guard isLatest(mine) else { return }
-            try await AssetInventory.reserve(locale: locale)
-            guard isLatest(mine) else {
-                // Superseded while reserving: give this one back (the newer pick released the rest earlier)
-                // ...unless the newest pick is this same language (A, B, A): then keep it
-                if identifier != latestIdentifier {
-                    await AssetInventory.release(reservedLocale: locale)
-                }
-                return
-            }
-
-            let transcriber = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                guard isLatest(mine) else { return }
-                ownsProgress = true
-                downloadProgress = 0
-                progressObservation?.invalidate()
-                progressObservation = request.progress.observe(\.fractionCompleted) { progress, _ in
-                    let fraction = progress.fractionCompleted
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, mine == self.generation, self.downloadProgress != nil else { return }
-                        self.downloadProgress = fraction
-                    }
-                }
-                try await request.downloadAndInstall()
-            }
+            state = await Self.lookUp(identifier)
         } catch {
-            if isLatest(mine) {
-                AppLogger.log("Live preview language \(identifier) failed: \(error)", category: "live")
+            guard isLatest(mine) else { return }
+            AppLogger.log("Apple speech files for \(identifier) failed: \(error)", category: "live")
+            // Files that are already here work even if reserving or updating them failed
+            if found != .ready { state = .failed(error.localizedDescription) }
+        }
+        guard mine == generation else { return }
+        progressObservation?.invalidate()
+        progressObservation = nil
+        currentTask = nil
+    }
+
+    private func reserveAndDownload(_ identifier: String, generation mine: Int) async throws {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier)),
+              isLatest(mine) else { return }
+        for reserved in await AssetInventory.reservedLocales
+        where reserved.identifier(.bcp47) != locale.identifier(.bcp47) {
+            await AssetInventory.release(reservedLocale: reserved)
+        }
+        guard isLatest(mine) else { return }
+        try await AssetInventory.reserve(locale: locale)
+        guard isLatest(mine) else {
+            // Superseded while reserving: give this one back (the newer pick released the rest earlier)
+            // ...unless the newest pick is this same language (A, B, A): then keep it
+            if identifier != latestIdentifier {
+                await AssetInventory.release(reservedLocale: locale)
+            }
+            return
+        }
+
+        let transcriber = LivePreviewPreparer.makeTranscriber(locale, for: .preview)
+        guard let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]),
+              isLatest(mine) else { return }
+        // Files that are already usable stay usable while an update downloads
+        if state != .ready { state = .downloading(0) }
+        progressObservation?.invalidate()
+        progressObservation = request.progress.observe(\.fractionCompleted) { progress, _ in
+            let fraction = progress.fractionCompleted
+            DispatchQueue.main.async { [weak self] in
+                guard let self, mine == self.generation, self.state.downloadProgress != nil else { return }
+                self.state = .downloading(fraction)
             }
         }
+        try await request.downloadAndInstall()
     }
 }

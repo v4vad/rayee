@@ -6,22 +6,18 @@
 //  transcript do. Pure values and functions, so they can be tested.
 //
 
-import Foundation
-import CoreGraphics
+import AppKit
 
 /// The one button an error can offer.
 enum RecorderErrorAction: Equatable {
     case openMicrophoneSettings
+    /// Get the speech model ready again
+    case reloadSpeechModel
 
     var label: String {
         switch self {
         case .openMicrophoneSettings: return "Open Settings"
-        }
-    }
-
-    var settingsURL: URL {
-        switch self {
-        case .openMicrophoneSettings: return SystemSettingsLink.microphone
+        case .reloadSpeechModel: return "Try Again"
         }
     }
 }
@@ -31,8 +27,9 @@ enum RecorderPhase: Equatable {
     case hidden
     case listening
     case transcribing
-    case cleaningUp
     case pasted
+    /// The recording ended without any words
+    case nothingHeard(microphone: String?)
     /// Nowhere to paste: show the text with a Copy button
     case result(text: String)
     case error(message: String, action: RecorderErrorAction?)
@@ -41,9 +38,10 @@ enum RecorderPhase: Equatable {
     var autoDismissDelay: TimeInterval? {
         switch self {
         case .pasted: return 0.8
+        case .nothingHeard: return 3
         case .result: return 20
         case .error: return 8
-        case .hidden, .listening, .transcribing, .cleaningUp: return nil
+        case .hidden, .listening, .transcribing: return nil
         }
     }
 
@@ -67,7 +65,6 @@ enum RecorderCommand: Equatable {
     case none
     case stopRecording
     case cancelRecording
-    case skipCleanup
     case dismiss
 }
 
@@ -75,7 +72,6 @@ enum RecorderLayout {
     static let compactHeight: CGFloat = 44
     static let lineHeight: CGFloat = 18
     static let charsPerLine = 36
-    static let maxResultLines = 4
     static let maxErrorLines = 4
     static let maxLiveLines = 3
     /// Gap below the live words, above the bottom edge
@@ -85,7 +81,36 @@ enum RecorderLayout {
     /// Padding above and below the text alone (16 + 16)
     private static let textOnly: CGFloat = 32
     /// The tallest any state gets; the window is sized for this.
-    static let maxBodyHeight: CGFloat = textWithButtons + lineHeight * CGFloat(maxResultLines)
+    static let maxBodyHeight: CGFloat = maxResultTextHeight + 2 * resultTextPadding
+
+    // The Result card: the whole text beside a round Copy button
+    static let resultFontSize: CGFloat = 13
+    static let resultLineSpacing: CGFloat = 2
+    /// Longer texts scroll
+    static let maxResultLines = 15
+    static let resultLeading: CGFloat = 20
+    static let copyButtonSize: CGFloat = 36
+    static let copyButtonMargin: CGFloat = 12
+    static let copyButtonGap: CGFloat = 14
+    static let resultTextPadding: CGFloat = 13
+    static let resultTextWidth = NotchGeometry.bodyWidth - resultLeading - copyButtonGap - copyButtonSize - copyButtonMargin
+    static let maxResultTextHeight = measuredHeight(Array(repeating: "x", count: maxResultLines).joined(separator: "\n"))
+
+    /// How tall the text is in the Result card, at most `maxResultLines` lines.
+    static func resultTextHeight(_ text: String) -> CGFloat {
+        // More than fits, so a very long dictation isn't measured to its end
+        min(measuredHeight(String(text.prefix(2000))), maxResultTextHeight)
+    }
+
+    private static func measuredHeight(_ text: String) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = resultLineSpacing
+        let size = (text as NSString).boundingRect(
+            with: CGSize(width: resultTextWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: resultFontSize, weight: .medium), .paragraphStyle: paragraph])
+        return size.height.rounded(.up)
+    }
 
     /// A rough line count for a 300 pt wide body, without measuring text.
     static func estimatedLines(_ text: String, max: Int) -> Int {
@@ -108,10 +133,12 @@ enum RecorderLayout {
             return 0
         case .listening where liveLines > 0:
             return compactHeight + lineHeight * CGFloat(Swift.min(liveLines, maxLiveLines)) + liveTextPadding
-        case .listening, .transcribing, .cleaningUp, .pasted:
+        case .listening, .transcribing, .pasted:
             return compactHeight
+        case .nothingHeard(let microphone):
+            return compactHeight + (microphone == nil ? 0 : lineHeight)
         case .result(let text):
-            return textWithButtons + lineHeight * CGFloat(estimatedLines(text, max: maxResultLines))
+            return max(copyButtonSize + 2 * copyButtonMargin, resultTextHeight(text) + 2 * resultTextPadding)
         case .error(let message, let action):
             let padding = action == nil ? textOnly : textWithButtons
             return padding + lineHeight * CGFloat(estimatedLines(message, max: maxErrorLines))
@@ -129,8 +156,7 @@ enum RecorderRules {
     static func escape(in phase: RecorderPhase) -> RecorderCommand {
         switch phase {
         case .listening: return .cancelRecording
-        case .cleaningUp: return .skipCleanup
-        case .result, .error: return .dismiss
+        case .nothingHeard, .result, .error: return .dismiss
         case .hidden, .transcribing, .pasted: return .none
         }
     }
@@ -138,28 +164,24 @@ enum RecorderRules {
     static func click(in phase: RecorderPhase) -> RecorderCommand {
         switch phase {
         case .listening: return .stopRecording
-        case .cleaningUp: return .skipCleanup
         default: return .none
         }
     }
 
-    /// What to show once the transcript is ready.
-    static func afterTranscription(text: String, didPaste: Bool, smartDictationWillRun: Bool) -> RecorderPhase {
-        if text.isEmpty { return .hidden }
-        if smartDictationWillRun { return .cleaningUp }
-        return didPaste ? .pasted : .result(text: text)
+    /// What to show once a dictation has been pasted, or couldn't be.
+    static func afterDelivery(text: String, didPaste: Bool) -> RecorderPhase {
+        didPaste ? .pasted : .result(text: text)
     }
 
-    /// When Smart Dictation finishes, fails or is skipped (`cleaned` is nil for the last two):
-    /// the text to paste (if any) and what to show.
-    static func afterCleanup(raw: String, cleaned: String?, canPaste: Bool) -> (phase: RecorderPhase, pasteText: String?) {
-        let text = cleaned ?? raw
-        return canPaste ? (.pasted, text) : (.result(text: text), nil)
+    /// What to show when a recording ended without any words.
+    static func afterNothingHeard(microphone: String?) -> RecorderPhase {
+        let name = microphone?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return .nothingHeard(microphone: name.isEmpty ? nil : name)
     }
 
-    /// Paste only when the user asked (hotkey or menu), the setting is on, there's text,
-    /// an app that can take it, and permission to send ⌘V.
-    static func canPaste(requested: Bool, enabled: Bool, text: String, hasTarget: Bool, hasAccessibility: Bool) -> Bool {
-        requested && enabled && !text.isEmpty && hasTarget && hasAccessibility
+    /// Try to paste only when the user asked (hotkey or menu), the setting is on, there's text,
+    /// and permission to send ⌘V. Whether an app can take it is checked just before pasting.
+    static func canPaste(requested: Bool, enabled: Bool, text: String, hasAccessibility: Bool) -> Bool {
+        requested && enabled && !text.isEmpty && hasAccessibility
     }
 }

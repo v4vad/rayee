@@ -29,10 +29,10 @@ class AudioFeedback {
     // MARK: - Public Methods
 
     /// Play the sound when recording starts
-    /// Only plays if sounds are enabled in settings
-    func playStartSound() {
-        guard settings.soundsEnabled else { return }
-        startSound?.play()
+    /// Only plays if sounds are enabled in settings. Returns whether it plays.
+    func playStartSound() -> Bool {
+        guard settings.soundsEnabled else { return false }
+        return startSound?.play() ?? false
     }
 
     /// Play the sound when transcription completes

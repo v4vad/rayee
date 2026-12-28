@@ -8,52 +8,49 @@
 import SwiftUI
 
 struct ModelsSettingsTab: View {
-    @ObservedObject private var modelManager = WhisperKitModelManager.shared
+    @ObservedObject private var modelManager = SpeechModelStore.shared
+    @ObservedObject private var languages = LivePreviewLanguages.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     @State private var showAll = false
 
     var body: some View {
-        Group {
-            if modelManager.isLoading {
-                loadingView
-            } else {
-                modelListView
+        modelListView
+            // Never hide the model in use
+            .onChange(of: modelManager.selectedModelName, initial: true) { _, inUse in
+                if !isInShortList(inUse) { showAll = true }
             }
-        }
-        .task {
-            if modelManager.models.isEmpty {
+            .task {
+                await languages.check(settings.livePreviewLanguage)
                 await modelManager.refreshModels()
             }
-        }
     }
 
     // MARK: - Model List
 
-    private var featuredModels: [WKModelInfo] {
-        let names = WhisperModelCatalog.featured(
-            recommended: WhisperModelCatalog.recommended,
-            selected: modelManager.selectedModelName,
-            available: modelManager.models.map(\.id))
-        return names.compactMap { name in modelManager.models.first { $0.id == name } }
-    }
+    private let shortList = SpeechModelCatalog.shortList(bestWhisper: WhisperModelCatalog.best)
 
-    private var otherModels: [WKModelInfo] {
-        let featured = Set(featuredModels.map(\.id))
-        return modelManager.models.filter { !featured.contains($0.id) }
-    }
+    private func isInShortList(_ id: String) -> Bool { shortList.contains { $0.id == id } }
 
     private var modelListView: some View {
         Form {
             Section {
-                ForEach(featuredModels) { row(for: $0) }
+                ForEach(shortList, id: \.id) { choice in
+                    if choice == .apple {
+                        appleRow
+                    } else if let model = modelManager.models.first(where: { $0.id == choice.id }) {
+                        row(for: model)
+                    }
+                }
             } footer: {
-                Text("Turns your voice into text, on this Mac. Bigger models are more accurate but take more space.")
+                Text("Turns your voice into text, on this Mac. The model in use keeps working while another one downloads. Only the Whisper models use your Dictionary words; Parakeet and Apple don't. Apple's language is set in Recording.")
             }
 
-            if !otherModels.isEmpty {
+            let others = modelManager.models.filter { !isInShortList($0.id) }
+            if !others.isEmpty {
                 Section {
                     DisclosureGroup("All models", isExpanded: $showAll) {
-                        ForEach(otherModels) { row(for: $0) }
+                        ForEach(others) { row(for: $0, technicalName: $0.id).padding(.vertical, 4) }
                     }
                 }
             }
@@ -72,28 +69,56 @@ struct ModelsSettingsTab: View {
         .formStyle(.grouped)
     }
 
-    private func row(for model: WKModelInfo) -> some View {
-        ModelRow(
+    // MARK: - Apple
+
+    private var appleRow: some View {
+        let language = Locale.current.localizedString(forIdentifier: settings.livePreviewLanguage)
+            ?? settings.livePreviewLanguage
+        return ModelRow(
+            name: "Apple",
+            description: SpeechModelCatalog.appleDescription,
+            details: ["Stored by macOS", language]
+                + (languages.state == .checking ? [] : [languages.state == .ready ? "On this Mac" : "Needs downloading"]),
+            isActive: modelManager.selectedModelName == SpeechModelChoice.appleID,
+            status: appleStatus,
+            onUse: { AppState.shared.useAppleSpeech() }
+        )
+    }
+
+    private var appleStatus: ModelRowStatus {
+        switch languages.state {
+        case .checking: return .loading
+        case .needsDownload: return .notDownloaded
+        case .downloading(let fraction): return .downloading(progress: fraction > 0 ? fraction * 100 : nil)
+        case .ready: return .ready
+        case .unsupported: return .error("Apple's recognizer doesn't know this language. Pick another in Recording.")
+        case .failed(let message): return .error(message)
+        }
+    }
+
+    // MARK: - Downloaded models
+
+    private func row(for model: SpeechModelInfo, technicalName: String? = nil) -> some View {
+        let isActive = modelManager.selectedModelName == model.id
+        return ModelRow(
             name: model.displayName,
-            description: modelDescription(model),
-            sizeText: model.formattedSize,
-            isActive: modelManager.selectedModelName == model.id,
+            isRecommended: model.id == SpeechModelCatalog.recommended,
+            description: SpeechModelCatalog.description(for: model.id),
+            details: [model.formattedSize, model.locationText]
+                + (SpeechModelCatalog.usesDictionary(.downloaded(model.id)) ? ["Uses Dictionary words"] : []),
+            technicalName: technicalName,
+            isActive: isActive,
             status: rowStatus(model),
             onUse: { handleUse(model) },
+            // The model in use is needed, so its own download can't be stopped
+            onCancel: isActive ? nil : { AppState.shared.cancelSpeechModelDownload(model.id) },
             onDelete: canDelete(model) ? { handleDelete(model) } : nil
         )
     }
 
-    // MARK: - Loading View
-
-    private var loadingView: some View {
-        ProgressView("Loading models…")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     // MARK: - Status & Actions
 
-    private func rowStatus(_ model: WKModelInfo) -> ModelRowStatus {
+    private func rowStatus(_ model: SpeechModelInfo) -> ModelRowStatus {
         switch model.status {
         case .notDownloaded:
             return .notDownloaded
@@ -101,34 +126,27 @@ struct ModelsSettingsTab: View {
             return .downloading(progress: fraction * 100)
         case .ready:
             return .ready
-        case .error(let msg):
-            return .error(msg)
+        case .error:
+            return .error("Couldn't download. Check your internet connection and free disk space.")
         }
     }
 
-    private func canDelete(_ model: WKModelInfo) -> Bool {
+    private func canDelete(_ model: SpeechModelInfo) -> Bool {
         if case .ready = model.status {
             return modelManager.selectedModelName != model.id
         }
         return false
     }
 
-    private func handleUse(_ model: WKModelInfo) {
+    private func handleUse(_ model: SpeechModelInfo) {
         if case .ready = model.status {
-            modelManager.selectModel(model.id)
-            AppState.shared.loadWhisperModel()
+            AppState.shared.useSpeechModel(model.id)
         } else {
-            modelManager.downloadModel(model.id)
+            AppState.shared.downloadAndUseSpeechModel(model.id)
         }
     }
 
-    private func handleDelete(_ model: WKModelInfo) {
+    private func handleDelete(_ model: SpeechModelInfo) {
         modelManager.deleteModel(model.id)
-    }
-
-    // MARK: - Description Helper
-
-    private func modelDescription(_ model: WKModelInfo) -> String {
-        WhisperModelCatalog.description(for: model.id)
     }
 }

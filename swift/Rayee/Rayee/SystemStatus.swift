@@ -51,7 +51,7 @@ enum SystemProblem: String, Identifiable, Equatable {
     var detail: String? {
         switch self {
         case .microphoneOff: return "Rayee can't hear you."
-        case .speechModelNotLoaded: return "Rayee can't turn speech into text yet."
+        case .speechModelNotLoaded: return "Until it is, Apple's recognizer writes your words if it's on this Mac."
         case .accessibilityOff: return "Turn on Rayee in Privacy & Security so it can paste and hear your shortcut."
         case .speechModelLoading: return nil
         }
@@ -106,8 +106,8 @@ final class SystemStatusMonitor: ObservableObject {
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
-        AppState.shared.$isWhisperReady
-            .combineLatest(AppState.shared.$isWhisperLoading)
+        AppState.shared.$isSpeechModelReady
+            .combineLatest(AppState.shared.$isSpeechModelLoading)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
@@ -118,8 +118,8 @@ final class SystemStatusMonitor: ObservableObject {
         let input = SystemStatusInput(
             microphoneAllowed: AudioRecorder.hasMicrophonePermission(),
             accessibilityAllowed: PasteManager.shared.hasAccessibilityPermission(),
-            speechModelReady: AppState.shared.isWhisperReady,
-            speechModelLoading: AppState.shared.isWhisperLoading)
+            speechModelReady: AppState.shared.isSpeechModelReady,
+            speechModelLoading: AppState.shared.isSpeechModelLoading)
         let latest = SystemStatus.problems(input)
         if latest != problems { problems = latest }
     }
@@ -153,7 +153,7 @@ final class SystemStatusMonitor: ObservableObject {
                 SystemSettingsLink.open(SystemSettingsLink.microphone)
             }
         case .speechModelNotLoaded:
-            AppState.shared.loadWhisperModel()
+            AppState.shared.loadSpeechModel()
         case .accessibilityOff:
             SystemSettingsLink.open(SystemSettingsLink.accessibility)
         case .speechModelLoading:

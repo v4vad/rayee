@@ -13,7 +13,6 @@ Set PBXPROJ=/path/to/project.pbxproj to work on a copy.
 """
 import os
 import pathlib
-import re
 import sys
 
 PBX = pathlib.Path(os.environ.get("PBXPROJ") or
@@ -35,13 +34,11 @@ def insert_once(text, anchor, addition, before=False):
 
 
 def next_number(text):
-    used = {int(n, 16) for n in re.findall(r"\bA1000([0-9A-F]{2})000[01]\b", text)}
-    n = max(used) + 1
-    while f"A1000{n:02X}0000" in text or f"A1000{n:02X}0001" in text:
-        n += 1
-    if n > 0xFF:
-        fail("ran out of A1000xx IDs")
-    return n
+    """The lowest number whose two IDs are both unused, so numbers of removed files get reused."""
+    for n in range(0x01, 0x100):
+        if f"A1000{n:02X}0000" not in text and f"A1000{n:02X}0001" not in text:
+            return n
+    fail("ran out of A1000xx IDs")
 
 
 def add(text, name):

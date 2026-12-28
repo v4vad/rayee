@@ -14,21 +14,20 @@ struct RecorderView: View {
     private var bandHeight: CGFloat { NotchGeometry.bandHeight(controller.mode) }
     private var shapeWidth: CGFloat { NotchGeometry.shapeWidth(controller.mode) }
 
-    private var shape: NotchShape {
-        switch controller.mode {
-        case .notch(let width, let height):
-            return NotchShape(bandWidth: width, bandHeight: height,
-                              bottomRadius: 12, topRadius: 12)
-        case .capsule:
-            return NotchShape(bandWidth: 0, bandHeight: 0, bottomRadius: 22, topRadius: 22)
-        }
+    /// The floating Result card is a taller pill than the other states, so it gets rounder corners
+    private var capsuleRadius: CGFloat { isResult ? 30 : 22 }
+    private var isResult: Bool {
+        if case .result = controller.phase { return true }
+        return false
     }
+
+    private var shape: NotchShape { NotchShape(mode: controller.mode, capsuleRadius: capsuleRadius) }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
                 // Only redrawn when the mode or height changes (the height change is animated)
-                RecorderBackground(mode: controller.mode, bodyHeight: bodyHeight)
+                RecorderBackground(mode: controller.mode, bodyHeight: bodyHeight, capsuleRadius: capsuleRadius)
                     .equatable()
                 content
                     .frame(width: shapeWidth, height: bodyHeight)
@@ -54,10 +53,10 @@ struct RecorderView: View {
             listening.transition(.opacity)
         case .transcribing:
             StatusRow(icon: "waveform", text: "Transcribing").transition(.opacity)
-        case .cleaningUp:
-            CleaningUpRow().transition(.opacity)
         case .pasted:
             pasted.transition(.opacity)
+        case .nothingHeard(let microphone):
+            nothingHeard(microphone).transition(.opacity)
         case .result(let text):
             result(text).transition(.opacity)
         case .error(let message, let action):
@@ -96,6 +95,7 @@ struct RecorderView: View {
             Circle()
                 .fill(Color(red: 1, green: 0.27, blue: 0.23))
                 .frame(width: 8, height: 8)
+                .opacity(controller.isMicrophoneOn ? 1 : 0)
             Spacer(minLength: 0)
             Text(controller.recordingDuration >= 3 ? Self.timer(controller.recordingDuration) : "")
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
@@ -117,33 +117,49 @@ struct RecorderView: View {
         .foregroundStyle(.white)
     }
 
+    private func nothingHeard(_ microphone: String?) -> some View {
+        VStack(spacing: 2) {
+            Text("Didn't hear anything")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white)
+            if let microphone {
+                Text("Microphone: \(microphone)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .truncationMode(.middle)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 18)
+    }
+
     private func result(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .bottom, spacing: RecorderLayout.copyButtonGap) {
             ScrollView {
                 Text(text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .font(.system(size: RecorderLayout.resultFontSize, weight: .medium))
+                    .lineSpacing(RecorderLayout.resultLineSpacing)
+                    .foregroundStyle(.white.opacity(0.95))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
-            .frame(height: RecorderLayout.lineHeight
-                   * CGFloat(RecorderLayout.estimatedLines(text, max: RecorderLayout.maxResultLines)))
-            HStack {
-                Button("Copy") { controller.onCopy?(text) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.small)
-                Spacer()
-                Button { controller.onCommand?(.dismiss) } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
-                .help("Close")
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: RecorderLayout.resultTextWidth, height: RecorderLayout.resultTextHeight(text))
+            .frame(maxHeight: .infinity)
+            Button { controller.onCopy?(text) } label: {
+                Image(systemName: controller.didCopy ? "checkmark" : "square.on.square")
+                    .contentTransition(.symbolEffect(.replace))
+                    .font(.system(size: 13, weight: .medium))
             }
-            .frame(height: 32)
+            .buttonStyle(RoundButtonStyle(size: RecorderLayout.copyButtonSize))
+            .keyboardShortcut(.defaultAction)
+            .help("Copy")
+            .accessibilityLabel(controller.didCopy ? "Copied" : "Copy")
+            .animation(.easeOut(duration: 0.15), value: controller.didCopy)
+            .padding(.bottom, RecorderLayout.copyButtonMargin)
         }
-        .padding(EdgeInsets(top: 16, leading: 18, bottom: 12, trailing: 18))
+        .padding(.leading, RecorderLayout.resultLeading)
+        .padding(.trailing, RecorderLayout.copyButtonMargin)
     }
 
     private func error(_ message: String, _ action: RecorderErrorAction?) -> some View {
@@ -178,23 +194,45 @@ struct RecorderView: View {
 
 // MARK: - Pieces
 
+private extension NotchShape {
+    init(mode: RecorderLayoutMode, capsuleRadius: CGFloat) {
+        switch mode {
+        case .notch(let width, let height):
+            self.init(bandWidth: width, bandHeight: height, bottomRadius: 12, topRadius: 12)
+        case .capsule:
+            self.init(bandWidth: 0, bandHeight: 0, bottomRadius: capsuleRadius, topRadius: capsuleRadius)
+        }
+    }
+}
+
+/// A soft grey circle that brightens under the pointer and gives a little when pressed.
+private struct RoundButtonStyle: ButtonStyle {
+    let size: CGFloat
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white.opacity(0.92))
+            .frame(width: size, height: size)
+            .background(Circle().fill(.white.opacity(isHovering ? 0.24 : 0.14)))
+            .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.15), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .onHover { isHovering = $0 }
+    }
+}
+
 /// The black shape with its fill, glow, edge and shadow. Kept apart so it is only redrawn
 /// when the mode or height changes, not on every live-transcript or timer update.
 private struct RecorderBackground: View, Equatable {
     let mode: RecorderLayoutMode
     let bodyHeight: CGFloat
+    let capsuleRadius: CGFloat
 
     private var bandHeight: CGFloat { NotchGeometry.bandHeight(mode) }
-
-    private var shape: NotchShape {
-        switch mode {
-        case .notch(let width, let height):
-            return NotchShape(bandWidth: width, bandHeight: height,
-                              bottomRadius: 12, topRadius: 12)
-        case .capsule:
-            return NotchShape(bandWidth: 0, bandHeight: 0, bottomRadius: 22, topRadius: 22)
-        }
-    }
+    private var shape: NotchShape { NotchShape(mode: mode, capsuleRadius: capsuleRadius) }
 
     /// Where the body starts, as a fraction of the shape's height (0 for the capsule)
     private var bodyStart: CGFloat {
@@ -254,20 +292,6 @@ private struct StatusRow: View {
             ShimmerText(text)
         }
         .foregroundStyle(.white.opacity(0.85))
-    }
-}
-
-/// The "Cleaning up" status. Watches the model manager so only this text redraws as the
-/// first-time download progresses ("Downloading model… 45%").
-private struct CleaningUpRow: View {
-    @ObservedObject private var transformManager = MLXTransformManager.shared
-
-    var body: some View {
-        StatusRow(
-            icon: "wand.and.sparkles",
-            text: MLXTransformManager.preparingText(
-                isLoading: transformManager.isModelLoading,
-                downloadFraction: transformManager.downloadProgress) ?? "Cleaning up")
     }
 }
 

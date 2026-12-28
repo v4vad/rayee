@@ -18,19 +18,31 @@ enum Config {
 
     // MARK: - Model Storage
 
-    /// Local directory for WhisperKit model downloads.
-    /// Kept under ~/.rayee (NOT ~/Documents/huggingface) so models never sync to
+    /// Where speech models are downloaded to; `SpeechModelFiles` has the folders inside.
+    /// Kept under ~/.rayee (NOT ~/Documents) so models never sync to
     /// iCloud and waste the user's iCloud storage.
-    static let whisperKitDownloadBase: URL = {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let base = home.appendingPathComponent(".rayee").appendingPathComponent("whisperkit_models")
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
+    static let modelsRoot: URL = {
+        if isRunningTests {
+            // Unit tests must never read or change the user's models
+            return FileManager.default.temporaryDirectory.appendingPathComponent("rayee-tests-models")
+        }
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".rayee")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
     }()
+
+    // MARK: - Speech model in memory
+
+    /// How long without a dictation before the speech model leaves memory (seconds)
+    static let speechModelRestAfter: TimeInterval = 15 * 60
+
+    /// Longest wait for a speech model that is still loading when recording stops; then Apple's text is used (seconds).
+    /// macOS usually loads one in well under a second, but sometimes needs 10 to 30.
+    static let speechModelWait: TimeInterval = 1.0
 
     // MARK: - Audio Recording
 
-    /// Audio sample rate for recording (Hz) - Whisper expects 16kHz
+    /// Audio sample rate for recording (Hz) - the speech models expect 16kHz
     static let audioSampleRate: Double = 16000.0
 
     /// Audio level below this is considered silence
@@ -43,8 +55,34 @@ enum Config {
     /// pushing the threshold above normal speaking level.
     static let maxAdaptiveSilenceThreshold: Float = 0.03
 
-    /// Audio kept from just before speech is detected, so soft first sounds aren't clipped (seconds)
-    static let preRollDuration: TimeInterval = 0.3
+    /// Audio kept from just before speech is detected, so soft first words aren't lost (seconds)
+    static let preRollDuration: TimeInterval = 2.0
+
+    /// Longest wait for the first audio once the microphone has started (seconds)
+    static let firstAudioLimit: TimeInterval = 2.0
+
+    /// Longest wait for macOS to start the microphone at all (seconds). A Bluetooth headset can need a while.
+    static let microphoneStartLimit: TimeInterval = 8.0
+
+    /// If a microphone made ready in advance gives no audio for this long, a new one is set up (seconds)
+    static let preparedMicrophoneLimit: TimeInterval = 0.7
+
+    /// macOS can stop a microphone by itself (a headset switching to call mode). It's opened again
+    /// at most this often within this many seconds.
+    static let microphoneRestartLimit = 3
+    static let microphoneRestartWindow: TimeInterval = 10
+
+    /// Wait before trying again when no microphone could be opened after macOS stopped one
+    static let microphoneRetryDelay: TimeInterval = 0.3
+
+    /// Completely blank audio holds back the start sound and the red dot for at most this long (seconds)
+    static let blankAudioLimit: TimeInterval = 1.0
+
+    /// How long after the start sound is played the microphone may still pick it up (seconds)
+    static let startSoundWindow: TimeInterval = 0.6
+
+    /// The most sound in that time that is put down to the start sound: two 0.1 s chunks (seconds)
+    static let startSoundAllowance: TimeInterval = 0.25
 
     /// Maximum recording duration before auto-stop (seconds), when the timeout switch is on
     static let maxRecordingDuration: TimeInterval = 300.0
@@ -58,10 +96,23 @@ enum Config {
     /// Maximum silence duration for the settings slider (seconds)
     static let maxSilenceDuration: TimeInterval = 60.0
 
+    // MARK: - Apple's recognizer
+
+    /// Longest wait for Apple's recognizer to settle the last words after recording stops (seconds)
+    static let appleFinishTimeout: TimeInterval = 10.0
+
+    /// Longest wait for Apple's recognizer to work through a finished recording (seconds)
+    static let appleRecordingTimeout: TimeInterval = 60.0
+
     // MARK: - Recorder
 
     /// Number of bars in the recorder's level meter
     static let waveformBarCount = 24
+
+    // MARK: - Pasting
+
+    /// Longest wait for the app in front to say whether it takes text (seconds)
+    static let pasteTargetTimeout: TimeInterval = 0.3
 
     // MARK: - UI Delays
 

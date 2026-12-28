@@ -34,7 +34,7 @@ final class LiveTranscriberTests: XCTestCase {
     func testStopBeforeStartIsSafe() {
         let expectation = XCTestExpectation(description: "no transcript")
         expectation.isInverted = true
-        let transcriber = LiveTranscriber(languageIdentifier: "en-IN")
+        let transcriber = LiveTranscriber(languageIdentifier: "en-IN", use: .preview)
         transcriber.onTranscript = { _ in expectation.fulfill() }
         transcriber.stop()
         transcriber.append(AVAudioPCMBuffer(pcmFormat: rayeeFormat, frameCapacity: 160)!)
@@ -45,12 +45,18 @@ final class LiveTranscriberTests: XCTestCase {
     func testStopTwiceIsSafe() {
         let expectation = XCTestExpectation(description: "no transcript")
         expectation.isInverted = true
-        let transcriber = LiveTranscriber(languageIdentifier: "en-IN")
+        let transcriber = LiveTranscriber(languageIdentifier: "en-IN", use: .preview)
         transcriber.onTranscript = { _ in expectation.fulfill() }
         transcriber.start()
         transcriber.stop()
         transcriber.stop()
         wait(for: [expectation], timeout: 0.5)
+    }
+
+    func testFinishingARecognizerThatNeverStartedReturnsAtOnce() async {
+        let transcriber = LiveTranscriber(languageIdentifier: "en-IN", use: .dictation(showsWords: false))
+        let result = await transcriber.finish(timeout: 5)
+        XCTAssertEqual(result, .partial(""))
     }
 
     func testLanguageOptionsAreNamedAndSorted() {

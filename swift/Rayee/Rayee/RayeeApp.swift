@@ -52,7 +52,8 @@ private struct MenuBarLabel: View {
             .onAppear {
                 guard !Self.didCheckFirstLaunch else { return }
                 Self.didCheckFirstLaunch = true
-                guard !SettingsManager.shared.hasCompletedSetup else { return }
+                // Tests run in the background: no window may come to the front
+                guard !Config.isRunningTests, !SettingsManager.shared.hasCompletedSetup else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     openWindow(id: "setup-guide")
                     NSApplication.shared.activate(ignoringOtherApps: true)

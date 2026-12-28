@@ -14,11 +14,33 @@ import Combine
 
 // What the app is currently doing
 enum AppStatus: String {
-    case loadingModels = "Loading AI models..."
     case ready = "Ready"
     case recording = "Listening..."
     case transcribing = "Transcribing..."
     case error = "Error"
+
+    /// What the shortcut does now. A speech model that is loading or failed doesn't matter:
+    /// recording starts at once, and Apple's recognizer fills in.
+    var hotkeyAction: HotkeyAction {
+        switch self {
+        case .ready, .error: return .start
+        case .recording: return .stop
+        case .transcribing: return .ignore
+        }
+    }
+
+    func menuBarIcon(isSpeechModelLoading: Bool) -> String {
+        switch self {
+        case .ready: return isSpeechModelLoading ? "arrow.down.circle" : "waveform"
+        case .recording: return "waveform.circle.fill"
+        case .transcribing: return "text.bubble"
+        case .error: return "exclamationmark.triangle"
+        }
+    }
+}
+
+enum HotkeyAction {
+    case start, stop, ignore
 }
 
 /// Main state container - all UI components read from this
@@ -36,9 +58,9 @@ class AppState: ObservableObject {
     /// When Rayee last started or finished something; updates wait for a quiet spell after it
     private(set) var lastActivity: Date?
 
-    /// True while a dictation is being recorded, transcribed, cleaned up or shown
+    /// True while a dictation is being recorded, transcribed or shown
     var isBusy: Bool {
-        status == .recording || status == .transcribing || !cleanups.isEmpty || recorder.phase != .hidden
+        status == .recording || status == .transcribing || recorder.phase != .hidden
     }
 
     /// The transcribed text from your speech
@@ -47,11 +69,20 @@ class AppState: ObservableObject {
     /// Error message if something goes wrong
     @Published var errorMessage: String?
 
-    /// Whether WhisperKit model is loaded and ready
-    @Published var isWhisperReady: Bool = false
+    /// Whether the chosen speech model is loaded, or let go only because Rayee wasn't used for a while
+    @Published var isSpeechModelReady: Bool = false
 
-    /// Whether WhisperKit model is currently loading
-    @Published var isWhisperLoading: Bool = false
+    /// Whether the chosen speech model is being downloaded or loaded
+    @Published var isSpeechModelLoading: Bool = false
+
+    /// The speech model in use
+    @Published private var speechModel = SpeechModelChoice(id: SettingsManager.shared.selectedSpeechModel)
+
+    /// A model that becomes the one in use once it's downloaded
+    private var pendingSwitch = PendingModelSwitch()
+
+    /// The user pressed Try Again; if that fails too, the recorder says so
+    private var isTryingAgain = false
 
     // MARK: - Dependencies
 
@@ -67,21 +98,6 @@ class AppState: ObservableObject {
     /// For observing state changes
     private var cancellables = Set<AnyCancellable>()
 
-    /// A Smart Dictation clean-up running (or waiting its turn) in the background
-    private struct Cleanup {
-        let raw: String
-        let canPaste: Bool
-        /// Its place in the paste line (nil when there is nowhere to paste)
-        let slot: DeliveryLine.Slot?
-        var task: Task<Void, Never>?
-    }
-    private var cleanups: [Int: Cleanup] = [:]
-    private var nextCleanupID = 0
-    /// The clean-up the recorder is showing ("Cleaning up"); Esc or a click skips this one
-    private var shownCleanupID: Int?
-    /// Clean-ups run one at a time, in the order the dictations were spoken
-    private let cleanupQueue = CleanupQueue()
-
     /// When set (onboarding's "Try it" step), finished text goes here instead of being pasted
     var practiceHandler: ((String) -> Void)?
 
@@ -90,8 +106,11 @@ class AppState: ObservableObject {
     init() {
         setupBindings()
         setupHotkey()
+        // Unit tests must not listen for the user's hotkey or load a model from ~/.rayee
+        guard !Config.isRunningTests else { return }
         startHotkeyListening()
-        loadWhisperModel()
+        loadSpeechModel()
+        MicrophoneStandby.shared.refresh()
     }
 
     deinit {
@@ -103,7 +122,7 @@ class AppState: ObservableObject {
     /// Start recording and transcription
     /// When autoPaste is true (and settings allow), text is pasted where cursor is
     func startTranscription(autoPaste: Bool = false) {
-        guard status == .ready || status == .error else { return }
+        guard status.hotkeyAction == .start else { return }
         errorMessage = nil
         transcriptionCoordinator.startTranscription(autoPaste: autoPaste)
     }
@@ -113,10 +132,82 @@ class AppState: ObservableObject {
         transcriptionCoordinator.stopRecording()
     }
 
-    /// Load the WhisperKit model at startup
-    func loadWhisperModel() {
-        let modelName = SettingsManager.shared.selectedWhisperKitModel
-        Task { await WhisperKitManager.shared.loadModel(modelName) }
+    /// Get the chosen speech model ready: at startup, after a new choice, or to try again.
+    /// With Apple's chosen, no other model is loaded or downloaded.
+    func loadSpeechModel() {
+        let choice = SpeechModelChoice(id: SettingsManager.shared.selectedSpeechModel)
+        speechModel = choice
+        Task { @MainActor in
+            let language = SettingsManager.shared.livePreviewLanguage
+            switch choice {
+            case .apple:
+                SpeechModelManager.shared.unload()
+                LivePreviewLanguages.shared.choose(language)
+            case .downloaded(let name):
+                // Apple's recognizer fills in while the model loads. This only looks; it never downloads.
+                Task { await LivePreviewLanguages.shared.check(language) }
+                await SpeechModelManager.shared.loadModel(name)
+            }
+        }
+    }
+
+    /// The recorder's Try Again: load the speech model afresh, and get Apple's files if they're missing.
+    @MainActor
+    private func tryAgain() {
+        if SpeechModelManager.shared.phase == .loaded { SpeechModelManager.shared.unload() }
+        LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
+        loadSpeechModel()
+        isTryingAgain = true   // Last, so the state before the new attempt isn't taken for its result
+    }
+
+    /// Switch to another speech model that's already on this Mac
+    @MainActor
+    func useSpeechModel(_ id: String) {
+        pendingSwitch.clear()
+        SpeechModelStore.shared.selectModel(id)
+        loadSpeechModel()
+    }
+
+    /// Switch to a speech model that has to be downloaded first. The current one stays in use until then,
+    /// and for good if the download fails.
+    @MainActor
+    func downloadAndUseSpeechModel(_ id: String) {
+        let pick = pendingSwitch.wait(for: .downloaded(id))
+        Task { @MainActor in
+            if (try? await SpeechModelStore.shared.download(id, repairing: false)) != nil {
+                await switchWhenIdle(to: .downloaded(id))
+            } else {
+                pendingSwitch.giveUp(on: .downloaded(id), pick: pick)
+            }
+        }
+    }
+
+    /// Stop a download from `downloadAndUseSpeechModel`. The current model stays in use.
+    @MainActor
+    func cancelSpeechModelDownload(_ id: String) {
+        pendingSwitch.giveUp(on: .downloaded(id))
+        SpeechModelStore.shared.cancelDownload(id)
+    }
+
+    /// The model is on this Mac now: use it, unless the user has picked another one since.
+    @MainActor
+    private func switchWhenIdle(to choice: SpeechModelChoice) async {
+        for await status in $status.values where pendingSwitch.choice != choice
+            || pendingSwitch.isReadyToSwitch(to: choice, during: status) { break }
+        guard pendingSwitch.choice == choice else { return }
+        useSpeechModel(choice.id)
+    }
+
+    /// Switch to Apple's recognizer. If its language is missing, it's downloaded first and
+    /// the current model stays in use until then.
+    @MainActor
+    func useAppleSpeech() {
+        if LivePreviewLanguages.shared.state == .ready {
+            useSpeechModel(SpeechModelChoice.appleID)
+        } else {
+            pendingSwitch.wait(for: .apple)
+            LivePreviewLanguages.shared.choose(SettingsManager.shared.livePreviewLanguage)
+        }
     }
 
     /// Start listening for the global hotkey
@@ -133,37 +224,61 @@ class AppState: ObservableObject {
 
     /// Icon to show in the menu bar
     var menuBarIcon: String {
-        switch status {
-        case .loadingModels: return "arrow.down.circle"
-        case .ready: return "waveform"
-        case .recording: return "waveform.circle.fill"
-        case .transcribing: return "text.bubble"
-        case .error: return "exclamationmark.triangle"
-        }
+        status.menuBarIcon(isSpeechModelLoading: isSpeechModelLoading)
     }
 
     // MARK: - Private Methods
 
+    private func speechModelChanged(_ readiness: SpeechModelReadiness, apple: AppleLanguageState) {
+        if isSpeechModelReady != readiness.isReady { isSpeechModelReady = readiness.isReady }
+        if isSpeechModelLoading != readiness.isLoading { isSpeechModelLoading = readiness.isLoading }
+        lastActivity = Date()   // Don't restart for an update while a model is on its way
+
+        guard isTryingAgain else { return }
+        let result = TryAgainResult(readiness, apple: apple)
+        guard result != .stillWorking else { return }
+        isTryingAgain = false
+        if result == .failed && !isBusy {
+            let error: SpeechUnavailableError = speechModel == .apple ? .apple : .modelAndApple
+            handleTranscriptionResult(.error(
+                message: UserFacingError.message(for: error), action: UserFacingError.action(for: error)))
+        }
+    }
+
+    private func appleSpeechBecameReady() {
+        guard !Config.isRunningTests else { return }
+        if pendingSwitch.choice == .apple {
+            Task { @MainActor in await switchWhenIdle(to: .apple) }
+        }
+        if speechModel == .apple {
+            // Keep it loaded, so words come sooner
+            let language = SettingsManager.shared.livePreviewLanguage
+            Task { await LivePreviewPreparer.shared.warmUp(languageIdentifier: language) }
+        }
+    }
+
     /// Set up Combine bindings to observe child components
     private func setupBindings() {
-        // Observe WhisperKitManager — model loading state.
-        // WhisperKitManager is @MainActor isolated, so its publishers must be
-        // subscribed on the main actor. We schedule this after init completes.
+        // Observe the speech models. Their publishers are main-actor isolated, so they're
+        // subscribed to on the main actor. We schedule this after init completes.
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            WhisperKitManager.shared.$isLoaded
-                .sink { [weak self] loaded in
-                    self?.isWhisperReady = loaded
-                    if loaded && self?.status == .loadingModels {
-                        self?.status = .ready
-                    }
-                }
+            let languages = LivePreviewLanguages.shared
+            Publishers.CombineLatest3(SpeechModelManager.shared.$phase, languages.$state, self.$speechModel)
+                .map { (SpeechModelReadiness(choice: $2, model: $0, apple: $1), $1) }
+                .removeDuplicates(by: ==)
+                .sink { [weak self] in self?.speechModelChanged($0, apple: $1) }
                 .store(in: &self.cancellables)
 
-            WhisperKitManager.shared.$isLoading
-                .sink { [weak self] loading in
-                    self?.isWhisperLoading = loading
-                    if loading { self?.status = .loadingModels }
+            languages.$state
+                .removeDuplicates()
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] state in
+                    switch state {
+                    case .ready: self?.appleSpeechBecameReady()
+                    case .failed, .unsupported: self?.pendingSwitch.giveUp(on: .apple)
+                    case .checking, .needsDownload, .downloading: break
+                    }
                 }
                 .store(in: &self.cancellables)
         }
@@ -192,9 +307,31 @@ class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // The speech model comes back into memory when a recording starts, and leaves some time after the last one
+        transcriptionCoordinator.$isRecording
+            .combineLatest(transcriptionCoordinator.$isTranscribing) { $0 || $1 }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { isDictating in
+                MainActor.assumeIsolated {
+                    if isDictating {
+                        SpeechModelManager.shared.dictationStarted()
+                    } else {
+                        SpeechModelManager.shared.dictationEnded()
+                    }
+                }
+            }
+            .store(in: &cancellables)
+
         // Handle transcription completion
         transcriptionCoordinator.onTranscriptionComplete = { [weak self] result in
             self?.handleTranscriptionResult(result)
+        }
+
+        // The microphone hears the user: show the red dot
+        transcriptionCoordinator.onListening = { [weak self] in
+            self?.recorder.microphoneHears()
         }
 
         // Forward audio levels to the recorder's bars
@@ -225,50 +362,45 @@ class AppState: ObservableObject {
             self?.copyToClipboard(text)
         }
         recorder.onErrorAction = { [weak self] action in
-            SystemSettingsLink.open(action.settingsURL)
             self?.recorder.hide()
+            switch action {
+            case .openMicrophoneSettings:
+                SystemSettingsLink.open(SystemSettingsLink.microphone)
+            case .reloadSpeechModel:
+                self?.status = .ready
+                MainActor.assumeIsolated { self?.tryAgain() }
+            }
         }
     }
 
     /// Handle transcription completion results
     private func handleTranscriptionResult(_ result: TranscriptionResult) {
         switch result {
-        case .success(let text, var didPaste):
-            transcribedText = text
+        case .delivering:
+            // The recorder says "Transcribing" until it's known whether the text could be pasted
             status = .ready
 
-            let settings = SettingsManager.shared
-            let smartDictationWillRun = SmartDictationPolicy.willRun(
-                smartDictationEnabled: settings.smartDictationEnabled,
-                text: text
-            )
+        case .success(let text, var didPaste, let isLatest):
+            transcribedText = text
+
             // Onboarding's practice box counts as a paste target
-            if let practiceHandler, !didPaste, !smartDictationWillRun, !text.isEmpty {
+            if let practiceHandler, !didPaste {
                 practiceHandler(text)
                 didPaste = true
             }
 
-            let phase = RecorderRules.afterTranscription(
-                text: text, didPaste: didPaste, smartDictationWillRun: smartDictationWillRun)
-            if smartDictationWillRun {
-                recorder.show(phase)
-                let slot = transcriptionCoordinator.pendingSmartDictationSlot
-                runSmartDictation(raw: text, slot: slot, canPaste: slot != nil || practiceHandler != nil)
-            } else if phase == .hidden, showCleanupIndicatorIfRunning() {
-                // Nothing to show for this one; an earlier clean-up is still going
-            } else {
-                shownCleanupID = nil
-                recorder.show(phase)
-            }
-
-        case .cancelled:
+            // The next recording has the recorder now; this dictation is in History
+            guard isLatest else { return }
             status = .ready
-            if !showCleanupIndicatorIfRunning() { recorder.hide() }
+            recorder.show(RecorderRules.afterDelivery(text: text, didPaste: didPaste))
+
+        case .nothingHeard(let microphone):
+            status = .ready
+            recorder.show(RecorderRules.afterNothingHeard(microphone: microphone))
 
         case .error(let message, let action):
             errorMessage = message
             status = .error
-            shownCleanupID = nil
             // Explain what went wrong; Esc, ✕ or the timer closes it
             recorder.show(.error(message: message, action: action))
         }
@@ -282,18 +414,14 @@ class AppState: ObservableObject {
             guard let self = self else { return }
             AppLogger.log("Hotkey pressed! Current status: \(self.status.rawValue)", category: "hotkey")
 
-            if self.status == .recording {
-                // Already recording - stop and transcribe
-                self.transcriptionCoordinator.stopRecording()
-            } else if self.status == .ready || self.status == .error {
-                // Not recording - start transcription
-                self.startTranscription(autoPaste: true)
-            } else {
-                AppLogger.log("Hotkey ignored - status is \(self.status.rawValue)", category: "hotkey")
+            switch self.status.hotkeyAction {
+            case .stop: self.transcriptionCoordinator.stopRecording()
+            case .start: self.startTranscription(autoPaste: true)
+            case .ignore: AppLogger.log("Hotkey ignored - status is \(self.status.rawValue)", category: "hotkey")
             }
         }
 
-        // Esc cancels a recording, skips a clean-up, or closes a result or error.
+        // Esc cancels a recording or closes a result or error.
         // Returns true to consume the key; false lets it reach the user's app.
         hotkeyManager.onEscapePressed = { [weak self] in
             guard let self = self else { return false }
@@ -315,17 +443,15 @@ class AppState: ObservableObject {
         case .none: break
         case .stopRecording: stopRecording()
         case .cancelRecording: cancelRecording()
-        case .skipCleanup: skipCleanup()
         case .dismiss: recorder.hide()
         }
     }
 
     /// Cancel recording without transcribing (called when user presses Escape)
-    /// Earlier clean-ups carry on in the background.
     func cancelRecording() {
         transcriptionCoordinator.cancel()
         status = .ready
-        if !showCleanupIndicatorIfRunning() { recorder.hide() }
+        recorder.hide()
     }
 
     private func copyToClipboard(_ text: String) {
@@ -334,105 +460,6 @@ class AppState: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         transcribedText = text
-        recorder.hide()
-    }
-
-    // MARK: - Smart Dictation
-
-    /// Cleans up the transcript in the background, then pastes it (or shows it, when there's nowhere to paste).
-    /// A newer dictation can start meanwhile; clean-ups run one at a time and pastes keep the spoken order.
-    private func runSmartDictation(raw: String, slot: DeliveryLine.Slot?, canPaste: Bool) {
-        let id = nextCleanupID
-        nextCleanupID += 1
-        cleanups[id] = Cleanup(raw: raw, canPaste: canPaste, slot: slot, task: nil)
-        shownCleanupID = id
-        let task = cleanupQueue.enqueue { [weak self] in
-            // Skipped while waiting for an earlier clean-up: the skip already delivered the raw text
-            guard !Task.isCancelled else { return }
-            var cleaned: String?
-            do {
-                // The returned text is the final result; the streamed pieces aren't shown any more.
-                let finalText = try await MLXTransformManager.shared.streamTransform(
-                    text: raw, type: .smartDictation, onToken: { _ in })
-                let result = MLXTransformManager.cleanedOutput(finalText, input: raw)
-                if !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    cleaned = result
-                }
-            } catch is CancellationError {
-                return
-            } catch where Task.isCancelled {
-                // Cancelled, but reported as another error type (FoundationModels has its own)
-                return
-            } catch {
-                AppLogger.log("Smart Dictation failed: \(error.localizedDescription)", category: "mlx")
-            }
-            // Skipped while the model was finishing: the skip already delivered the raw text
-            guard !Task.isCancelled else { return }
-            self?.finishCleanup(id: id, cleaned: cleaned)
-        }
-        cleanups[id]?.task = task
-    }
-
-    private func finishCleanup(id: Int, cleaned: String?) {
-        guard let cleanup = cleanups.removeValue(forKey: id) else { return }
-        lastActivity = Date()
-        saveSmartDictationHistory(raw: cleanup.raw, cleaned: cleaned)
-        let outcome = RecorderRules.afterCleanup(raw: cleanup.raw, cleaned: cleaned, canPaste: cleanup.canPaste)
-        if let text = outcome.pasteText {
-            deliver(text, slot: cleanup.slot)
-        } else if let slot = cleanup.slot {
-            transcriptionCoordinator.deliveryLine.drop(slot)
-        }
-        transcribedText = cleaned ?? cleanup.raw
-        // The recorder shows only the newest dictation: an older clean-up changes it only
-        // when it is the one on screen and nothing newer is being recorded or transcribed.
-        if shownCleanupID == id {
-            shownCleanupID = nil
-            // A newer recording or transcription has already replaced "Cleaning up" on the recorder
-            if recorder.phase == .cleaningUp { recorder.show(outcome.phase) }
-        }
-    }
-
-    /// Esc or a click during "Cleaning up": use the raw text now (in its turn in the paste line).
-    /// Earlier clean-ups still running are ahead of it in the line, so they are skipped too.
-    private func skipCleanup() {
-        guard let shown = shownCleanupID, cleanups[shown] != nil else { return }
-        for id in CleanupSkip.ids(upTo: shown, among: Array(cleanups.keys)) {
-            cleanups[id]?.task?.cancel()
-            finishCleanup(id: id, cleaned: nil)
-        }
-    }
-
-    /// Puts "Cleaning up" back on the recorder if the clean-up it showed is still running.
-    private func showCleanupIndicatorIfRunning() -> Bool {
-        guard let id = shownCleanupID, cleanups[id] != nil else { return false }
-        recorder.show(.cleaningUp)
-        return true
-    }
-
-    /// Hands the text to onboarding's practice box, or fills its place in the paste line.
-    private func deliver(_ text: String, slot: DeliveryLine.Slot?) {
-        if let practiceHandler {
-            practiceHandler(text)
-            if let slot { transcriptionCoordinator.deliveryLine.drop(slot) }
-            return
-        }
-        if let slot { transcriptionCoordinator.deliveryLine.fill(slot, text) }
-    }
-
-    /// Smart Dictation holds back the history save until the clean-up ends.
-    /// Saves the cleaned text (with the original), or just the original if the clean-up didn't finish.
-    private func saveSmartDictationHistory(raw: String, cleaned: String?) {
-        let model = SettingsManager.shared.selectedWhisperKitModel
-        if let cleaned {
-            HistoryManager.shared.saveTranscription(
-                text: cleaned,
-                model: model,
-                originalText: raw,
-                transformations: TransformationType.smartDictation.rawValue
-            )
-        } else {
-            HistoryManager.shared.saveTranscription(text: raw, model: model)
-        }
+        recorder.showCopied()
     }
 }

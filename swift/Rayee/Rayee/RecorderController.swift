@@ -32,8 +32,12 @@ final class RecorderController: ObservableObject {
     @Published private(set) var phase: RecorderPhase = .hidden
     @Published private(set) var mode: RecorderLayoutMode = .capsule(gap: 30)
     @Published private(set) var recordingDuration: TimeInterval = 0
+    /// The red dot shows only once the microphone really hears the user
+    @Published private(set) var isMicrophoneOn = false
     /// Words heard so far while listening
     @Published private(set) var liveTranscript = LiveTranscript()
+    /// The Result was just copied: its button shows a tick until the card closes
+    @Published private(set) var didCopy = false
     /// Lines the live words have needed so far; the body never shrinks while recording
     private var liveLines = 0
 
@@ -41,7 +45,7 @@ final class RecorderController: ObservableObject {
 
     let audioLevelMonitor = AudioLevelMonitor()
 
-    /// A click on the shape, Esc-like buttons (✕)
+    /// A click on the shape, such as the one that stops a recording
     var onCommand: ((RecorderCommand) -> Void)?
     var onCopy: ((String) -> Void)?
     var onErrorAction: ((RecorderErrorAction) -> Void)?
@@ -71,6 +75,7 @@ final class RecorderController: ObservableObject {
         if phase == .hidden { placeOnCurrentScreen() }
 
         if newPhase == .listening {
+            isMicrophoneOn = false
             startTimer()
         } else {
             stopTimer()
@@ -78,6 +83,7 @@ final class RecorderController: ObservableObject {
 
         withAnimation(RecorderMotion.change) {
             if newPhase != phase { resetLiveTranscript() }
+            didCopy = false
             phase = newPhase
         }
 
@@ -116,6 +122,20 @@ final class RecorderController: ObservableObject {
         }
         orderOutWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Shows the tick for a moment, then closes. The keyboard goes back at once, so ⌘V works right away.
+    func showCopied() {
+        guard case .result = phase else { hide(); return }
+        didCopy = true
+        releaseKeyFocus()
+        scheduleAutoDismiss()
+    }
+
+    /// The first audio of this recording has arrived
+    func microphoneHears() {
+        guard phase == .listening else { return }
+        isMicrophoneOn = true
     }
 
     /// Shows the latest live words. The body grows only when a line is added, not on every update.
@@ -243,8 +263,8 @@ final class RecorderController: ObservableObject {
     /// (Re)starts the countdown for the current state. Hovering a Result or Error pauses it; leaving restarts it.
     private func scheduleAutoDismiss() {
         dismissWork?.cancel()
-        guard let delay = phase.autoDismissDelay else { return }
-        if isHovering && phase.hoverPausesDismiss { return }
+        guard let delay = didCopy ? 0.6 : phase.autoDismissDelay else { return }
+        if !didCopy && isHovering && phase.hoverPausesDismiss { return }
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         dismissWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

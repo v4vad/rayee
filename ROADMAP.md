@@ -6,10 +6,10 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 
 ## Known issues
 
-- **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
-- **A skipped clean-up that is stuck on a model download can't stop early.** Later clean-ups wait behind it until the download finishes.
 - **"Pasted" can flash briefly** at the start of a new recording.
-- **Preview language only downloads after Settings → Recording is opened.** On a Mac whose system language isn't English, there's no live preview until then.
+- **Apple's language isn't downloaded by itself on Macs that are already set up.** If it's missing, there are no live words and no fallback until Settings → Recording is opened or Try Again is pressed. New setups download it.
+- **Dictionary words reach only Whisper models**, not Parakeet or Apple's recognizer. Corrections work with all of them.
+- **Parakeet has no Telugu.** Use a Whisper model for it.
 
 ## Hands-on checks
 
@@ -19,6 +19,7 @@ Things no unit test covers. Walk through [docs/manual-checks.md](docs/manual-che
 
 ## Shipped
 
+- **v0.11** (Dec 29, 2026): Parakeet is the recommended speech model, and Apple's recognizer can be chosen and fills in when needed; Smart Dictation (the AI clean-up) removed; corrections in Settings → Dictionary; new History and Speech Model pages; Copy Last Dictation; new Copy card; first words aren't lost; Bluetooth microphones no longer give false errors, and a dictation goes on when the microphone changes; works without the internet; the speech model leaves memory after 15 minutes.
 - **v0.10.4** (Oct 31, 2026): tighter notch recorder corners (12 instead of 20); docs cleaned up.
 - **v0.10.3** (Oct 31): new app icon.
 - **v0.10.2** (Oct 31): updates install by themselves after 2 minutes idle; no log file at all.
