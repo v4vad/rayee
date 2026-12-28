@@ -15,6 +15,7 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] Built-in microphone: speak the instant you press the hotkey. The first word is in the transcript.
 - [ ] AirPods as the microphone: the recorder opens at once, and the red dot and start sound come a little later. Speak on the sound: the first word is there.
 - [ ] While Rayee is idle there's no orange microphone dot in the menu bar, and music on AirPods keeps its full quality.
+- [ ] Bluetooth headset as the microphone: dictate ten times in a row. "Couldn't start the microphone" never shows. Turn the headset off in the middle of a dictation and keep talking: the words from before and after are both there.
 - [ ] After sleep, and after switching between AirPods and the built-in microphone: the next dictation works.
 - [ ] Press the hotkey twice quickly, or the hotkey then Esc: the recorder closes and the orange dot goes away.
 - [ ] Press the hotkey, say nothing after the start sound, press it again: nothing is pasted, the error sound plays, and "Didn't hear anything" shows the right microphone for about 3 s. Esc closes it, and the shortcut starts a new recording at once. Try it with the speakers loud.

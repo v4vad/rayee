@@ -67,6 +67,14 @@ enum Config {
     /// If a microphone made ready in advance gives no audio for this long, a new one is set up (seconds)
     static let preparedMicrophoneLimit: TimeInterval = 0.7
 
+    /// macOS can stop a microphone by itself (a headset switching to call mode). It's opened again
+    /// at most this often within this many seconds.
+    static let microphoneRestartLimit = 3
+    static let microphoneRestartWindow: TimeInterval = 10
+
+    /// Wait before trying again when no microphone could be opened after macOS stopped one
+    static let microphoneRetryDelay: TimeInterval = 0.3
+
     /// Completely blank audio holds back the start sound and the red dot for at most this long (seconds)
     static let blankAudioLimit: TimeInterval = 1.0
 

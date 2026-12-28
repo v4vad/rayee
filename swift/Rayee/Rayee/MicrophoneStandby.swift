@@ -23,7 +23,8 @@ protocol MicrophoneSource: AnyObject {
     var queue: DispatchQueue { get }
     /// Turns the microphone on. `fresh` ignores whatever was made ready in advance.
     /// `onBuffer` gets 16 kHz mono audio on the audio thread, from the first buffer on.
-    func open(fresh: Bool, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws
+    /// `onStopped` is called on `queue` when macOS turned this microphone off by itself.
+    func open(fresh: Bool, onStopped: @escaping () -> Void, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws
         -> (microphone: OpenMicrophone, wasPrepared: Bool)
     /// The microphone is off again
     func recordingEnded()
@@ -38,6 +39,9 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
     private var prepared: MicrophoneEngine?
     private var preparedAt: TimeInterval = 0
     private var isRecording = false
+    /// The engine of the recording going on, and whom to tell when macOS stops it
+    private weak var inUse: MicrophoneEngine?
+    private var onStopped: (() -> Void)?
     private var refreshWork: DispatchWorkItem?
     private var isWatching = false
     private var watchedDevices: Set<AudioObjectID> = []
@@ -55,9 +59,11 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
         }
     }
 
-    func open(fresh: Bool, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws
+    func open(fresh: Bool, onStopped: @escaping () -> Void, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws
         -> (microphone: OpenMicrophone, wasPrepared: Bool) {
         isRecording = true
+        inUse = nil
+        self.onStopped = onStopped
         refreshWork?.cancel()
         let ready = prepared
         prepared = nil
@@ -65,6 +71,7 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
         if !fresh, let ready, ready.isUnchanged {
             do {
                 try ready.start(onBuffer)
+                inUse = ready
                 return (ready, true)
             } catch {
                 ready.stop()
@@ -78,11 +85,14 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
             engine.stop()
             throw AudioRecorderError.engineStartFailed(error.localizedDescription)
         }
+        inUse = engine
         return (engine, false)
     }
 
     func recordingEnded() {
         isRecording = false
+        inUse = nil
+        onStopped = nil
         refresh()
     }
 
@@ -124,7 +134,9 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
         NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil
         ) { [weak self] note in
-            guard let self, let engine = note.object as? AVAudioEngine else { return }
+            // Only its identity: the engine may already be on its way out when this message arrives,
+            // and holding on to it then crashes the app
+            guard let self, let engine = note.object.map({ ObjectIdentifier($0 as AnyObject) }) else { return }
             // Later, on our queue: letting go of an engine inside its own message can lock up
             self.queue.async { self.hardwareChanged(for: engine) }
         }
@@ -139,7 +151,14 @@ final class MicrophoneStandby: MicrophoneSource, @unchecked Sendable {
         }
     }
 
-    private func hardwareChanged(for engine: AVAudioEngine) {
+    private func hardwareChanged(for engine: ObjectIdentifier) {
+        // A headset switching to call mode, or disappearing, makes macOS stop the engine. Often it carries on.
+        if let inUse, inUse.uses(engine) {
+            guard !inUse.isRunning else { return }
+            self.inUse = nil
+            onStopped?()
+            return
+        }
         guard let prepared, prepared.uses(engine) else { return }
         self.prepared = nil
         let age = ProcessInfo.processInfo.systemUptime - preparedAt
@@ -167,6 +186,7 @@ private final class MicrophoneEngine: OpenMicrophone {
     private let engine = AVAudioEngine()
     private let format: AVAudioFormat
     private let destination = Destination()
+    private var hasTap = false
 
     /// Where the audio goes: nowhere until the engine is started for a recording
     private final class Destination: @unchecked Sendable {
@@ -197,11 +217,21 @@ private final class MicrophoneEngine: OpenMicrophone {
                   converted.frameLength > 0 else { return }
             destination.send(converted)
         }
+        hasTap = true
     }
 
     var name: String? { input.flatMap { MicrophoneInput.name(of: $0.deviceID) } }
 
-    func uses(_ other: AVAudioEngine) -> Bool { engine === other }
+    func uses(_ other: ObjectIdentifier) -> Bool { ObjectIdentifier(engine) == other }
+
+    var isRunning: Bool { engine.isRunning }
+
+    /// macOS can still be sending a message about the engine from another thread, so it goes a little later
+    deinit {
+        stop()
+        let engine = engine
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { withExtendedLifetime(engine) {} }
+    }
 
     /// Still the microphone and format this was made for
     var isUnchanged: Bool {
@@ -219,7 +249,8 @@ private final class MicrophoneEngine: OpenMicrophone {
 
     func stop() {
         destination.set(nil)
-        engine.inputNode.removeTap(onBus: 0)
+        if hasTap { engine.inputNode.removeTap(onBus: 0) }
+        hasTap = false
         engine.stop()
     }
 }

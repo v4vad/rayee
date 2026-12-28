@@ -49,7 +49,7 @@ enum MicrophonePreparation {
     }
 }
 
-/// Follows one recording from the shortcut to the first sound. Times are seconds on any steady clock.
+/// Follows one recording from the shortcut to the first sound, and again whenever macOS stops the microphone. Times are seconds on any steady clock.
 struct MicrophoneStart {
     enum Verdict: Equatable {
         case keepWaiting
@@ -66,9 +66,25 @@ struct MicrophoneStart {
 
     private var startedAt: TimeInterval?
     private var usesPreparation = false
+    /// Since when audio is awaited, or nil while it's coming in
+    private var awaitedSince: TimeInterval?
+    /// When macOS stopped the microphone lately
+    private var stops: [TimeInterval] = []
 
     init(requestedAt: TimeInterval) {
         self.requestedAt = requestedAt
+        awaitedSince = requestedAt
+    }
+
+    var isAwaitingAudio: Bool { awaitedSince != nil }
+
+    /// macOS stopped the microphone. Returns whether to open one again: not if it keeps happening.
+    mutating func microphoneStopped(at time: TimeInterval) -> Bool {
+        stops = stops.filter { time - $0 < Config.microphoneRestartWindow } + [time]
+        startedAt = nil
+        usesPreparation = false
+        awaitedSince = time
+        return stops.count <= Config.microphoneRestartLimit
     }
 
     /// Seconds from the shortcut to the first audio
@@ -87,6 +103,7 @@ struct MicrophoneStart {
     ///     real audio yet, but some microphones send it in a quiet room, so it only delays the signal.
     ///   - roomMeasured: false while Noisy room mode measures the room, which the start sound would disturb
     mutating func audioArrived(at time: TimeInterval, isBlank: Bool, roomMeasured: Bool) -> Bool {
+        awaitedSince = nil
         let first = firstBufferAt ?? time
         firstBufferAt = first
         guard !hasSignalled, roomMeasured else { return false }
@@ -97,9 +114,9 @@ struct MicrophoneStart {
 
     /// Asked again and again until audio arrives or it's time to give up.
     mutating func check(at time: TimeInterval) -> Verdict {
-        if firstBufferAt != nil { return .hearing }
+        guard let awaitedSince else { return .hearing }
         guard let startedAt else {
-            return time - requestedAt >= Config.microphoneStartLimit ? .giveUp : .keepWaiting
+            return time - awaitedSince >= Config.microphoneStartLimit ? .giveUp : .keepWaiting
         }
         if time - startedAt >= Config.firstAudioLimit { return .giveUp }
         if usesPreparation && time - startedAt >= Config.preparedMicrophoneLimit {

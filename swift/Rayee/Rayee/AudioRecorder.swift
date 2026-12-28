@@ -128,12 +128,7 @@ final class AudioRecorder: @unchecked Sendable {
     func stopRecording() {
         guard let kept = end() else { return }
         print("[AudioRecorder] Recording stopped")
-        if kept.isEmpty {
-            onRecordingComplete?(.failure(.noAudioRecorded))
-        } else {
-            let duration = Double(kept.count) / Config.audioSampleRate
-            onRecordingComplete?(.success(RecordingResult(duration: duration, audioData: kept)))
-        }
+        finish(with: kept, orElse: .noAudioRecorded)
     }
 
     /// Cancel recording without saving
@@ -150,23 +145,49 @@ final class AudioRecorder: @unchecked Sendable {
     // MARK: - The microphone
 
     /// Keeps `self` until the work is done, so a recorder nobody uses any more still turns its microphone off.
-    private func openMicrophone(fresh: Bool) {
+    private func openMicrophone(fresh: Bool, isRestart: Bool = false) {
         microphones.queue.async { [self] in
             // Stopped or cancelled before it was this recording's turn
             guard lock.withLock({ isRecording }) else { return }
             microphone?.stop()
             microphone = nil
             do {
-                let opened = try microphones.open(fresh: fresh) { [weak self] in self?.process($0) }
+                let opened = try microphones.open(fresh: fresh, onStopped: { [weak self] in self?.microphoneStopped() }) { [weak self] in self?.process($0) }
                 microphone = opened.microphone
                 lock.withLock { start.microphoneStarted(at: clock(), wasPrepared: opened.wasPrepared) }
                 let name = opened.microphone.name
                 lock.withLock { usedMicrophone = name }
             } catch {
                 let reason = error as? AudioRecorderError ?? .engineStartFailed(error.localizedDescription)
-                DispatchQueue.main.async { self.fail(reason) }
+                if isRestart {
+                    // After a headset disappears, the next microphone can take a moment
+                    AppLogger.log("Couldn't open a microphone again: \(reason.localizedDescription)", category: "audio")
+                    microphones.queue.asyncAfter(deadline: .now() + Config.microphoneRetryDelay) { [weak self] in
+                        self?.microphoneStopped()
+                    }
+                } else {
+                    DispatchQueue.main.async { self.fail(reason) }
+                }
             }
         }
+    }
+
+    /// macOS turned the microphone off in the middle of this recording: go on with a new one, which may be
+    /// another microphone or have another format. Called on `microphones.queue`.
+    private func microphoneStopped() {
+        let (goesOn, wasHearing): (Bool, Bool) = lock.withLock {
+            guard isRecording else { return (false, false) }
+            let wasHearing = !start.isAwaitingAudio
+            return (start.microphoneStopped(at: clock()), wasHearing)
+        }
+        guard goesOn else {
+            DispatchQueue.main.async { self.fail(.engineStartFailed("The microphone keeps stopping")) }
+            return
+        }
+        AppLogger.log("macOS stopped the microphone, opening it again", category: "audio")
+        openMicrophone(fresh: true, isRestart: true)
+        // The regular look for audio ended when the first audio came
+        if wasHearing { DispatchQueue.main.async { self.checkForAudio() } }
     }
 
     /// Looks regularly whether audio is coming in, until it is or the recording is over
@@ -187,9 +208,20 @@ final class AudioRecorder: @unchecked Sendable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.checkForAudio() }
     }
 
+    /// The microphone can't be used (any more). Words already spoken are handed over all the same.
     private func fail(_ error: AudioRecorderError) {
-        guard end() != nil else { return }
-        onRecordingComplete?(.failure(error))
+        guard let kept = end() else { return }
+        AppLogger.log("Microphone failed: \(error.localizedDescription) Audio kept: \(!kept.isEmpty)", category: "audio")
+        finish(with: kept, orElse: error)
+    }
+
+    private func finish(with kept: [Float], orElse error: AudioRecorderError) {
+        if kept.isEmpty {
+            onRecordingComplete?(.failure(error))
+        } else {
+            let duration = Double(kept.count) / Config.audioSampleRate
+            onRecordingComplete?(.success(RecordingResult(duration: duration, audioData: kept)))
+        }
     }
 
     /// Ends the recording and turns the microphone off. Returns the audio kept, or nil if it had already ended.

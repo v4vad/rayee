@@ -21,11 +21,11 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **Starts without the internet:** a model that's on the Mac loads from disk. Settings lists what's on this Mac when offline too.
 - **The speech model loads when Rayee starts**, not at the first dictation, so the first one is faster.
 - **First words aren't lost:** the microphone is made ready in advance (but stays off), the start sound and red dot wait until it really hears you, and the last 2 seconds before detected speech are kept.
+- **Bluetooth microphones:** no more false "Couldn't start the microphone" when a headset switches to call mode. If the microphone changes or disappears while you talk, Rayee goes on with the next one and keeps your words. Fixed a crash when the microphone changed.
 - **Fixed:** a small memory leak with every key pressed. WhisperKit 1.2.0 and Sparkle 2.11.0.
 
 ## Known issues
 
-- **Switching microphones mid-recording** (for example, AirPods switching to call mode when a Zoom or Meet call starts) probably stops the recording silently. Rayee doesn't yet react when the audio device changes. Untested.
 - **"Pasted" can flash briefly** at the start of a new recording.
 - **Apple's language isn't downloaded by itself on Macs that are already set up.** If it's missing, there are no live words and no fallback until Settings → Recording is opened or Try Again is pressed. New setups download it.
 - **Dictionary words reach only Whisper models**, not Parakeet or Apple's recognizer. Corrections work with all of them.
