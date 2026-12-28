@@ -12,6 +12,7 @@ Show the live words at the text cursor, in the app you're typing into, instead o
 - **"Download & Use" now does both:** the model you had stays in use until the new one is downloaded.
 - **"Copy Last Dictation" in the menu**, with its first few words.
 - **"Pasted" is more often true:** if you're clearly not in a place that takes text, such as files in Finder, the Copy card appears instead.
+- **New Copy card:** a small pill with your whole text (up to 15 lines, then it scrolls) and one round Copy button, which shows a tick. ✕ appears when the pointer is over the card.
 - **"Didn't hear anything"** shows for 3 seconds, with the microphone that was used, when a recording has no words.
 - **Corrections in Settings → Dictionary:** "when Rayee writes X, write Y instead", for names. They work with every speech model. In History, right-click a dictation (or press ⌘E) → Correct a Word… to add one and fix that dictation too.
 - **New History page:** by day, whole messages, a Copy button that's always there, and undo for Delete.

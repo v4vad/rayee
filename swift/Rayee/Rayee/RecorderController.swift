@@ -36,6 +36,10 @@ final class RecorderController: ObservableObject {
     @Published private(set) var isMicrophoneOn = false
     /// Words heard so far while listening
     @Published private(set) var liveTranscript = LiveTranscript()
+    /// The pointer is over the shape
+    @Published private(set) var isHovering = false
+    /// The Result was just copied: its button shows a tick until the card closes
+    @Published private(set) var didCopy = false
     /// Lines the live words have needed so far; the body never shrinks while recording
     private var liveLines = 0
 
@@ -54,7 +58,6 @@ final class RecorderController: ObservableObject {
     private var dismissWork: DispatchWorkItem?
     private var orderOutWork: DispatchWorkItem?
     private var mouseMonitors: [Any] = []
-    private var isHovering = false
     private var screenObserver: NSObjectProtocol?
 
     init() {
@@ -81,6 +84,7 @@ final class RecorderController: ObservableObject {
 
         withAnimation(RecorderMotion.change) {
             if newPhase != phase { resetLiveTranscript() }
+            didCopy = false
             phase = newPhase
         }
 
@@ -119,6 +123,14 @@ final class RecorderController: ObservableObject {
         }
         orderOutWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Shows the tick for a moment, then closes. The keyboard goes back at once, so ⌘V works right away.
+    func showCopied() {
+        guard case .result = phase else { hide(); return }
+        didCopy = true
+        releaseKeyFocus()
+        scheduleAutoDismiss()
     }
 
     /// The first audio of this recording has arrived
@@ -252,8 +264,8 @@ final class RecorderController: ObservableObject {
     /// (Re)starts the countdown for the current state. Hovering a Result or Error pauses it; leaving restarts it.
     private func scheduleAutoDismiss() {
         dismissWork?.cancel()
-        guard let delay = phase.autoDismissDelay else { return }
-        if isHovering && phase.hoverPausesDismiss { return }
+        guard let delay = didCopy ? 0.6 : phase.autoDismissDelay else { return }
+        if !didCopy && isHovering && phase.hoverPausesDismiss { return }
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         dismissWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

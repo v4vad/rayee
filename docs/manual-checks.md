@@ -21,7 +21,7 @@ Things the unit tests can't cover. Try them with a release build, tick what work
 - [ ] Say only "yes" right after the start sound: it's pasted.
 - [ ] Noisy room: Rayee still stops by itself after you stop talking.
 - [ ] Dictating into TextEdit shows "Pasted", the shape retracts, and the text is there.
-- [ ] Finder desktop in front: the Copy card appears and Return copies. Pressing the hotkey while the Copy card is open pastes into the previous app, without flicker.
+- [ ] Finder desktop in front: the Copy card appears with the whole text, and Return copies: a tick shows, the card closes, and ⌘V works right away. ✕ appears with the pointer over the card, and closes it. Pressing the hotkey while the Copy card is open pastes into the previous app, without flicker.
 - [ ] Esc while "Pasted" is showing reaches the app in front.
 - [ ] Two short dictations in quick succession: both are pasted, in the order spoken, and your own clipboard is back afterwards.
 - [ ] Press the hotkey, make a noise without speaking, press it again: "Didn't hear anything" shows, nothing is pasted, and nothing is added to History.

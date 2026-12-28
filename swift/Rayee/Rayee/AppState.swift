@@ -460,6 +460,6 @@ class AppState: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         transcribedText = text
-        recorder.hide()
+        recorder.showCopied()
     }
 }

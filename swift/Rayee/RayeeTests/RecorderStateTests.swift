@@ -12,10 +12,23 @@ final class RecorderStateTests: XCTestCase {
         XCTAssertEqual(RecorderLayout.bodyHeight(for: .hidden), 0)
     }
 
-    func testResultGrowsWithItsTextUpToFourLines() {
-        XCTAssertEqual(RecorderLayout.bodyHeight(for: .result(text: "Hi")), 86)
-        let long = String(repeating: "word ", count: 100)
-        XCTAssertEqual(RecorderLayout.bodyHeight(for: .result(text: long)), 140)
+    func testShortResultsAreAllOneSmallPill() {
+        XCTAssertEqual(RecorderLayout.bodyHeight(for: .result(text: "Hi")), 60)
+        XCTAssertEqual(RecorderLayout.bodyHeight(for: .result(text: "This is a sentence that needs two lines.")), 60)
+    }
+
+    func testResultShowsItsWholeTextUpToFifteenLines() {
+        func height(lines: Int) -> CGFloat {
+            RecorderLayout.bodyHeight(for: .result(text: Array(repeating: "word", count: lines).joined(separator: "\n")))
+        }
+        XCTAssertEqual(height(lines: 6) - height(lines: 5), 18, accuracy: 1)
+        XCTAssertGreaterThan(height(lines: 15), height(lines: 14))
+        XCTAssertEqual(height(lines: 16), height(lines: 15), "Longer texts scroll")
+    }
+
+    func testLongWordsCountTheLinesTheyReallyNeed() {
+        // 60 wide letters don't fit in the two lines that a count of characters would give
+        XCTAssertGreaterThan(RecorderLayout.bodyHeight(for: .result(text: String(repeating: "W", count: 60))), 60)
     }
 
     func testErrorLeavesRoomForItsButtonOnlyWhenThereIsOne() {
@@ -24,9 +37,9 @@ final class RecorderStateTests: XCTestCase {
     }
 
     func testNoStateIsTallerThanTheWindowAllows() {
-        let long = String(repeating: "word ", count: 100)
+        let long = String(repeating: "word ", count: 1000)
         XCTAssertEqual(RecorderLayout.bodyHeight(for: .result(text: long)), RecorderLayout.maxBodyHeight)
-        XCTAssertEqual(
+        XCTAssertLessThanOrEqual(
             RecorderLayout.bodyHeight(for: .error(message: long, action: .openMicrophoneSettings)),
             RecorderLayout.maxBodyHeight)
     }

@@ -6,8 +6,7 @@
 //  transcript do. Pure values and functions, so they can be tested.
 //
 
-import Foundation
-import CoreGraphics
+import AppKit
 
 /// The one button an error can offer.
 enum RecorderErrorAction: Equatable {
@@ -73,7 +72,6 @@ enum RecorderLayout {
     static let compactHeight: CGFloat = 44
     static let lineHeight: CGFloat = 18
     static let charsPerLine = 36
-    static let maxResultLines = 4
     static let maxErrorLines = 4
     static let maxLiveLines = 3
     /// Gap below the live words, above the bottom edge
@@ -83,7 +81,36 @@ enum RecorderLayout {
     /// Padding above and below the text alone (16 + 16)
     private static let textOnly: CGFloat = 32
     /// The tallest any state gets; the window is sized for this.
-    static let maxBodyHeight: CGFloat = textWithButtons + lineHeight * CGFloat(maxResultLines)
+    static let maxBodyHeight: CGFloat = maxResultTextHeight + 2 * resultTextPadding
+
+    // The Result card: the whole text beside a round Copy button
+    static let resultFontSize: CGFloat = 13
+    static let resultLineSpacing: CGFloat = 2
+    /// Longer texts scroll
+    static let maxResultLines = 15
+    static let resultLeading: CGFloat = 20
+    static let copyButtonSize: CGFloat = 36
+    static let copyButtonMargin: CGFloat = 12
+    static let copyButtonGap: CGFloat = 14
+    static let resultTextPadding: CGFloat = 13
+    static let resultTextWidth = NotchGeometry.bodyWidth - resultLeading - copyButtonGap - copyButtonSize - copyButtonMargin
+    static let maxResultTextHeight = measuredHeight(Array(repeating: "x", count: maxResultLines).joined(separator: "\n"))
+
+    /// How tall the text is in the Result card, at most `maxResultLines` lines.
+    static func resultTextHeight(_ text: String) -> CGFloat {
+        // More than fits, so a very long dictation isn't measured to its end
+        min(measuredHeight(String(text.prefix(2000))), maxResultTextHeight)
+    }
+
+    private static func measuredHeight(_ text: String) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = resultLineSpacing
+        let size = (text as NSString).boundingRect(
+            with: CGSize(width: resultTextWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: resultFontSize, weight: .medium), .paragraphStyle: paragraph])
+        return size.height.rounded(.up)
+    }
 
     /// A rough line count for a 300 pt wide body, without measuring text.
     static func estimatedLines(_ text: String, max: Int) -> Int {
@@ -111,7 +138,7 @@ enum RecorderLayout {
         case .nothingHeard(let microphone):
             return compactHeight + (microphone == nil ? 0 : lineHeight)
         case .result(let text):
-            return textWithButtons + lineHeight * CGFloat(estimatedLines(text, max: maxResultLines))
+            return max(copyButtonSize + 2 * copyButtonMargin, resultTextHeight(text) + 2 * resultTextPadding)
         case .error(let message, let action):
             let padding = action == nil ? textOnly : textWithButtons
             return padding + lineHeight * CGFloat(estimatedLines(message, max: maxErrorLines))

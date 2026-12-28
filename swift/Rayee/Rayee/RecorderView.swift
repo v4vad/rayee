@@ -14,21 +14,20 @@ struct RecorderView: View {
     private var bandHeight: CGFloat { NotchGeometry.bandHeight(controller.mode) }
     private var shapeWidth: CGFloat { NotchGeometry.shapeWidth(controller.mode) }
 
-    private var shape: NotchShape {
-        switch controller.mode {
-        case .notch(let width, let height):
-            return NotchShape(bandWidth: width, bandHeight: height,
-                              bottomRadius: 12, topRadius: 12)
-        case .capsule:
-            return NotchShape(bandWidth: 0, bandHeight: 0, bottomRadius: 22, topRadius: 22)
-        }
+    /// The floating Result card is a taller pill than the other states, so it gets rounder corners
+    private var capsuleRadius: CGFloat { isResult ? 30 : 22 }
+    private var isResult: Bool {
+        if case .result = controller.phase { return true }
+        return false
     }
+
+    private var shape: NotchShape { NotchShape(mode: controller.mode, capsuleRadius: capsuleRadius) }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
                 // Only redrawn when the mode or height changes (the height change is animated)
-                RecorderBackground(mode: controller.mode, bodyHeight: bodyHeight)
+                RecorderBackground(mode: controller.mode, bodyHeight: bodyHeight, capsuleRadius: capsuleRadius)
                     .equatable()
                 content
                     .frame(width: shapeWidth, height: bodyHeight)
@@ -37,6 +36,11 @@ struct RecorderView: View {
             .frame(width: shapeWidth, height: bandHeight + bodyHeight)
             .contentShape(shape)
             .onTapGesture { controller.onCommand?(RecorderRules.click(in: controller.phase)) }
+            .overlay(alignment: .topLeading) {
+                if isResult {
+                    closeButton.offset(y: bandHeight).transition(.opacity)
+                }
+            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -135,32 +139,50 @@ struct RecorderView: View {
     }
 
     private func result(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(alignment: .bottom, spacing: RecorderLayout.copyButtonGap) {
             ScrollView {
                 Text(text)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .font(.system(size: RecorderLayout.resultFontSize, weight: .medium))
+                    .lineSpacing(RecorderLayout.resultLineSpacing)
+                    .foregroundStyle(.white.opacity(0.95))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
-            .frame(height: RecorderLayout.lineHeight
-                   * CGFloat(RecorderLayout.estimatedLines(text, max: RecorderLayout.maxResultLines)))
-            HStack {
-                Button("Copy") { controller.onCopy?(text) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.small)
-                Spacer()
-                Button { controller.onCommand?(.dismiss) } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
-                .help("Close")
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: RecorderLayout.resultTextWidth, height: RecorderLayout.resultTextHeight(text))
+            .frame(maxHeight: .infinity)
+            Button { controller.onCopy?(text) } label: {
+                Image(systemName: controller.didCopy ? "checkmark" : "square.on.square")
+                    .contentTransition(.symbolEffect(.replace))
+                    .font(.system(size: 13, weight: .medium))
             }
-            .frame(height: 32)
+            .buttonStyle(RoundButtonStyle(size: RecorderLayout.copyButtonSize))
+            .keyboardShortcut(.defaultAction)
+            .help("Copy")
+            .accessibilityLabel(controller.didCopy ? "Copied" : "Copy")
+            .animation(.easeOut(duration: 0.15), value: controller.didCopy)
+            .padding(.bottom, RecorderLayout.copyButtonMargin)
         }
-        .padding(EdgeInsets(top: 16, leading: 18, bottom: 12, trailing: 18))
+        .padding(.leading, RecorderLayout.resultLeading)
+        .padding(.trailing, RecorderLayout.copyButtonMargin)
+    }
+
+    /// Sits on the card's top left corner while the pointer is over it, like on a macOS notification
+    private var closeButton: some View {
+        Button { controller.onCommand?(.dismiss) } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color(white: 0.24)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Close")
+        .accessibilityLabel("Close")
+        .opacity(controller.isHovering ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: controller.isHovering)
     }
 
     private func error(_ message: String, _ action: RecorderErrorAction?) -> some View {
@@ -195,23 +217,45 @@ struct RecorderView: View {
 
 // MARK: - Pieces
 
+private extension NotchShape {
+    init(mode: RecorderLayoutMode, capsuleRadius: CGFloat) {
+        switch mode {
+        case .notch(let width, let height):
+            self.init(bandWidth: width, bandHeight: height, bottomRadius: 12, topRadius: 12)
+        case .capsule:
+            self.init(bandWidth: 0, bandHeight: 0, bottomRadius: capsuleRadius, topRadius: capsuleRadius)
+        }
+    }
+}
+
+/// A soft grey circle that brightens under the pointer and gives a little when pressed.
+private struct RoundButtonStyle: ButtonStyle {
+    let size: CGFloat
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white.opacity(0.92))
+            .frame(width: size, height: size)
+            .background(Circle().fill(.white.opacity(isHovering ? 0.24 : 0.14)))
+            .overlay(Circle().strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.15), value: isHovering)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .onHover { isHovering = $0 }
+    }
+}
+
 /// The black shape with its fill, glow, edge and shadow. Kept apart so it is only redrawn
 /// when the mode or height changes, not on every live-transcript or timer update.
 private struct RecorderBackground: View, Equatable {
     let mode: RecorderLayoutMode
     let bodyHeight: CGFloat
+    let capsuleRadius: CGFloat
 
     private var bandHeight: CGFloat { NotchGeometry.bandHeight(mode) }
-
-    private var shape: NotchShape {
-        switch mode {
-        case .notch(let width, let height):
-            return NotchShape(bandWidth: width, bandHeight: height,
-                              bottomRadius: 12, topRadius: 12)
-        case .capsule:
-            return NotchShape(bandWidth: 0, bandHeight: 0, bottomRadius: 22, topRadius: 22)
-        }
-    }
+    private var shape: NotchShape { NotchShape(mode: mode, capsuleRadius: capsuleRadius) }
 
     /// Where the body starts, as a fraction of the shape's height (0 for the capsule)
     private var bodyStart: CGFloat {
