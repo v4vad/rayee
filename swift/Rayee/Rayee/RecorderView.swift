@@ -36,11 +36,6 @@ struct RecorderView: View {
             .frame(width: shapeWidth, height: bandHeight + bodyHeight)
             .contentShape(shape)
             .onTapGesture { controller.onCommand?(RecorderRules.click(in: controller.phase)) }
-            .overlay(alignment: .topLeading) {
-                if isResult {
-                    closeButton.offset(y: bandHeight).transition(.opacity)
-                }
-            }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -165,24 +160,6 @@ struct RecorderView: View {
         }
         .padding(.leading, RecorderLayout.resultLeading)
         .padding(.trailing, RecorderLayout.copyButtonMargin)
-    }
-
-    /// Sits on the card's top left corner while the pointer is over it, like on a macOS notification
-    private var closeButton: some View {
-        Button { controller.onCommand?(.dismiss) } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(.white.opacity(0.85))
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(Color(white: 0.24)))
-                .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help("Close")
-        .accessibilityLabel("Close")
-        .opacity(controller.isHovering ? 1 : 0)
-        .animation(.easeOut(duration: 0.15), value: controller.isHovering)
     }
 
     private func error(_ message: String, _ action: RecorderErrorAction?) -> some View {

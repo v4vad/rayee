@@ -36,8 +36,6 @@ final class RecorderController: ObservableObject {
     @Published private(set) var isMicrophoneOn = false
     /// Words heard so far while listening
     @Published private(set) var liveTranscript = LiveTranscript()
-    /// The pointer is over the shape
-    @Published private(set) var isHovering = false
     /// The Result was just copied: its button shows a tick until the card closes
     @Published private(set) var didCopy = false
     /// Lines the live words have needed so far; the body never shrinks while recording
@@ -47,7 +45,7 @@ final class RecorderController: ObservableObject {
 
     let audioLevelMonitor = AudioLevelMonitor()
 
-    /// A click on the shape, Esc-like buttons (✕)
+    /// A click on the shape, such as the one that stops a recording
     var onCommand: ((RecorderCommand) -> Void)?
     var onCopy: ((String) -> Void)?
     var onErrorAction: ((RecorderErrorAction) -> Void)?
@@ -58,6 +56,7 @@ final class RecorderController: ObservableObject {
     private var dismissWork: DispatchWorkItem?
     private var orderOutWork: DispatchWorkItem?
     private var mouseMonitors: [Any] = []
+    private var isHovering = false
     private var screenObserver: NSObjectProtocol?
 
     init() {
